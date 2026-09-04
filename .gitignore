@@ -1,0 +1,7 @@
+node_modules/
+client/dist/
+uploads/*
+!uploads/.gitkeep
+data/*.db
+data/*.db-*
+data/tessdata/

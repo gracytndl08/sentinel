@@ -1,0 +1,38 @@
+{
+  "name": "sentinel-border",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "dev": "node server/index.js",
+    "server": "node server/index.js",
+    "client": "vite --config client/vite.config.js",
+    "build": "vite build --config client/vite.config.js",
+    "start": "node server/index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "cors": "^2.8.6",
+    "express": "^5.2.1",
+    "jimp": "^1.6.1",
+    "multer": "^2.3.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "recharts": "^3.10.1",
+    "sharp": "^0.35.4",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.1.1",
+    "vite": "^8.2.2"
+  },
+  "type": "module",
+  "private": true,
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true,
+    "tesseract.js@7.0.0": true
+  }
+}
