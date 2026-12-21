@@ -5,3 +5,7 @@ uploads/*
 data/*.db
 data/*.db-*
 data/tessdata/
+
+.env
+.env.*
+!.env.example

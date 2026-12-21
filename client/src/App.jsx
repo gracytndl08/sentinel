@@ -23,28 +23,99 @@ const NAV = [
 
 export default function App() {
   const [view, setView] = useState('screen');
-  const [officer, setOfficer] = useState(localStorage.getItem('officer') || 'Insp. R. Deshmukh (BDG-4471)');
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState('');
   const [online, setOnline] = useState(true);
   const [clock, setClock] = useState(new Date());
   const [result, setResult] = useState(null);
   const [refresh, setRefresh] = useState(0);
 
-  useEffect(() => { localStorage.setItem('officer', officer); }, [officer]);
-  useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t); }, []);
+  // Restore the existing login session when the page is refreshed.
   useEffect(() => {
-    const p = () => api.health().then(() => setOnline(true)).catch(() => setOnline(false));
-    p(); const t = setInterval(p, 15000); return () => clearInterval(t);
+    let active = true;
+
+    api.me()
+      .then((data) => {
+        if (active) setUser(data.user || null);
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+
+    return () => { active = false; };
   }, []);
+
   useEffect(() => {
+    const t = setInterval(() => setClock(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const check = () => {
+      api.health()
+        .then(() => setOnline(true))
+        .catch(() => setOnline(false));
+    };
+
+    check();
+    const t = setInterval(check, 15000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
     const h = (e) => {
       if (e.target.matches('input,textarea,select')) return;
       const hit = NAV.find(([, , k]) => k.toLowerCase() === e.key.toLowerCase());
       if (hit) setView(hit[0]);
     };
-    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
-  }, []);
 
-  const open = async (id) => { const r = await api.get(id); setResult(r); setView('screen'); window.scrollTo(0, 0); };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [user]);
+
+  const open = async (id) => {
+    try {
+      const r = await api.get(id);
+      setResult(r);
+      setView('screen');
+      window.scrollTo(0, 0);
+    } catch (error) {
+      setAuthError(error.message);
+    }
+  };
+
+  const handleLogin = (loggedInUser) => {
+    setUser(loggedInUser);
+    setAuthError('');
+    setView('screen');
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+      setUser(null);
+      setResult(null);
+      setView('screen');
+    } catch (error) {
+      setAuthError(error.message);
+    }
+  };
+
+  if (authLoading) {
+    return <div className="shell"><main className="main"><div className="page">Checking login session...</div></main></div>;
+  }
+
+  if (!user) {
+    return <LoginView onLogin={handleLogin} serverOnline={online} />;
+  }
+
+  const officer = user.username;
 
   return (
     <div className="shell">
@@ -53,16 +124,25 @@ export default function App() {
           <div className="mark"><Logo /> SENTINEL</div>
           <div className="sub">Border document screening</div>
         </div>
+
         <nav className="nav">
           <h6>Operations</h6>
           {NAV.map(([k, l, key]) => (
-            <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>
+            <button
+              key={k}
+              className={view === k ? 'on' : ''}
+              onClick={() => setView(k)}
+            >
               {l}<span className="kbd">{key}</span>
             </button>
           ))}
         </nav>
+
         <div className="rail-foot">
-          <div><span className={'dot ' + (online ? 'live' : 'down')} />{online ? 'ENGINE ONLINE' : 'ENGINE UNREACHABLE'}</div>
+          <div>
+            <span className={'dot ' + (online ? 'live' : 'down')} />
+            {online ? 'ENGINE ONLINE' : 'ENGINE UNREACHABLE'}
+          </div>
           <div>build 2.4.1 · offline-capable</div>
           <div>{clock.toISOString().slice(11, 19)} UTC</div>
         </div>
@@ -73,14 +153,34 @@ export default function App() {
           <h1>{NAV.find((n) => n[0] === view)?.[1]}</h1>
           <span className="crumb">/ {view}</span>
           <div className="spacer" />
-          <span className="label" style={{ letterSpacing: '.1em' }}>Duty officer</span>
-          <input type="text" value={officer} onChange={(e) => setOfficer(e.target.value)}
-            style={{ width: 250, padding: '3px 7px', fontSize: 12 }} />
+
+          <span className="label">
+            {officer} · {user.role}
+          </span>
+
+          <button className="btn ghost sm" onClick={handleLogout}>
+            Log out
+          </button>
+
           <span className="clock">{clock.toLocaleTimeString('en-GB')}</span>
         </div>
+
+        {authError && (
+          <div className="notice" style={{ margin: 10 }}>
+            {authError}
+          </div>
+        )}
+
         <div className="page">
-          {view === 'screen' && <ScreenView officer={officer} result={result} setResult={setResult}
-            onChanged={() => setRefresh((x) => x + 1)} />}
+          {view === 'screen' && (
+            <ScreenView
+              officer={officer}
+              result={result}
+              setResult={setResult}
+              onChanged={() => setRefresh((x) => x + 1)}
+            />
+          )}
+
           {view === 'records' && <RecordsView key={refresh} onOpen={open} />}
           {view === 'analytics' && <AnalyticsView key={refresh} />}
           {view === 'watchlist' && <WatchlistView officer={officer} />}
@@ -569,6 +669,88 @@ function AboutView() {
           </p>
         </Panel>
       </div>
+    </div>
+  );
+}
+function LoginView({ onLogin, serverOnline }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+
+    try {
+      const data = await api.login(username, password);
+      onLogin(data.user);
+    } catch (err) {
+      setError(err.message || 'Login failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="shell">
+      <main className="main">
+        <div className="page" style={{
+          maxWidth: 430,
+          margin: '70px auto',
+          width: '100%'
+        }}>
+          <Panel title="SENTINEL · Secure sign in">
+            <p className="hint">
+              Sign in using your assigned Sentinel account.
+            </p>
+
+            <div className="notice" style={{ marginBottom: 14 }}>
+              <span className={'dot ' + (serverOnline ? 'live' : 'down')} />
+              {serverOnline ? 'Backend connected' : 'Backend unavailable'}
+            </div>
+
+            <form onSubmit={submit}>
+              <div className="field">
+                <label className="label">Username</label>
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  autoComplete="username"
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label className="label">Password</label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+
+              {error && (
+                <div className="notice" style={{ marginBottom: 12 }}>
+                  {error}
+                </div>
+              )}
+
+              <button
+                className="btn"
+                type="submit"
+                disabled={busy || !serverOnline}
+              >
+                {busy ? 'Signing in...' : 'Sign in'}
+              </button>
+            </form>
+          </Panel>
+        </div>
+      </main>
     </div>
   );
 }
