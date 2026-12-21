@@ -60,7 +60,7 @@ export default function Result({ result, officer, onChanged }) {
             </Tag>
             <Tag kind={result.ocr.confidence >= 70 ? 'info' : 'med'}>OCR {result.ocr.confidence}%</Tag>
             <Tag kind={faceTag}>
-               Face {face.similarity != null ? face.similarity + '%' : (face.verdict || 'not run').replace(/_/g, ' ').toLowerCase()}
+             Face {face.similarity != null ? face.similarity + '%' : (face.verdict ?? 'not available').replace(/_/g, ' ').toLowerCase()}
             </Tag>
             {result.watchlistHits?.length > 0 && <Tag kind="crit">{result.watchlistHits.length} database hit</Tag>}
           </div>
@@ -208,7 +208,7 @@ export default function Result({ result, officer, onChanged }) {
           </Panel>
 
           <Panel title="Module 4 · Face verification"
-             right={<Tag kind={faceTag}>{(face.verdict || 'NOT RUN').replace(/_/g, ' ')}</Tag>}>
+            right={<Tag kind={faceTag}>{(face.verdict ?? 'not available').replace(/_/g, ' ')}</Tag>}>
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
               <div>
                 <div className="label" style={{ marginBottom: 4 }}>Document portrait</div>
