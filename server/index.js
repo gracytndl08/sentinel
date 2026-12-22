@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -15,11 +16,14 @@ import {
   createSession,
   getSession,
   revokeSession,
-  cleanupExpiredSessions
+  cleanupExpiredSessions,
+  recordLoginAttempt,
+  clearLoginThrottle
 } from './auth.js';
 import { extractFields } from './extract.js';
 import { runValidation } from './validate.js';
 import { computeRisk, tamperingFindings } from './risk.js';
+import { SESSION_COOKIE, readCookie, requireAuth, requireAdmin } from './middleware.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -34,11 +38,38 @@ app.use(express.json({ limit: '2mb' }));
 const upload = multer({
   storage: multer.diskStorage({
     destination: UP,
-    filename: (_r, file, cb) =>
-      cb(null, Date.now() + '-' + crypto.randomBytes(4).toString('hex') + path.extname(file.originalname).toLowerCase()),
+    filename: (_r, file, cb) => {
+      const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[file.mimetype] || '.upload';
+      cb(null, Date.now() + '-' + crypto.randomBytes(8).toString('hex') + ext);
+    },
   }),
-  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      return cb(new Error('Only JPEG, PNG, and WebP images are accepted.'));
+    }
+    cb(null, true);
+  },
+  limits: { fileSize: 20 * 1024 * 1024, files: 2, fields: 12, parts: 14 },
 });
+
+async function validateImageUpload(file) {
+  if (!file) return;
+  const meta = await sharp(file.path, { limitInputPixels: 40_000_000 }).metadata();
+  const expectedFormat = { '.jpg': 'jpeg', '.png': 'png', '.webp': 'webp' }[path.extname(file.filename).toLowerCase()];
+  if (!['jpeg', 'png', 'webp'].includes(meta.format) || !meta.width || !meta.height ||
+      meta.format !== expectedFormat || meta.width * meta.height > 40_000_000) {
+    throw new Error('The uploaded file is not a supported, readable image.');
+  }
+}
+
+async function removeRequestUploads(files) {
+  const uploadRoot = path.resolve(UP) + path.sep;
+  await Promise.all((files || []).map((file) => {
+    const target = path.resolve(file.path);
+    if (!target.startsWith(uploadRoot)) return Promise.resolve();
+    return fs.promises.unlink(target).catch(() => {});
+  }));
+}
 
 // ---------------------------------------------------------------- OCR
 let workerPromise = null;
@@ -46,7 +77,8 @@ async function getWorker() {
   if (!workerPromise) {
     workerPromise = (async () => {
       const w = await createWorker('eng', 1, { cachePath: path.join(ROOT, 'data', 'tessdata') });
-      await w.setParameters({ preserve_interword_spaces: '1' });
+      // Sparse-text mode handles small bilingual labels and separate VIZ rows better.
+      await w.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '11' });
       return w;
     })();
   }
@@ -69,17 +101,20 @@ async function preprocess(file) {
 async function ocr(file) {
   const w = await getWorker();
   const pp = await preprocess(file).catch(() => file);
-  const t0 = Date.now();
-  const { data } = await w.recognize(pp);
-  const words = (data.words || []).filter((x) => (x.text || '').trim());
-  const boxes = words.slice(0, 400).map((x) => ({
-    text: x.text, conf: Math.round(x.confidence),
-    x: x.bbox.x0, y: x.bbox.y0, w: x.bbox.x1 - x.bbox.x0, h: x.bbox.y1 - x.bbox.y0,
-  }));
-  let dims = { width: 0, height: 0 };
-  try { const m = await sharp(pp).metadata(); dims = { width: m.width, height: m.height }; } catch {}
-  if (pp !== file) fs.promises.unlink(pp).catch(() => {});
-  return { text: data.text || '', confidence: Math.round(data.confidence || 0), words: boxes, dims, ms: Date.now() - t0 };
+  try {
+    const t0 = Date.now();
+    const { data } = await w.recognize(pp);
+    const words = (data.words || []).filter((x) => (x.text || '').trim());
+    const boxes = words.slice(0, 400).map((x) => ({
+      text: x.text, conf: Math.round(x.confidence),
+      x: x.bbox.x0, y: x.bbox.y0, w: x.bbox.x1 - x.bbox.x0, h: x.bbox.y1 - x.bbox.y0,
+    }));
+    let dims = { width: 0, height: 0 };
+    try { const m = await sharp(pp).metadata(); dims = { width: m.width, height: m.height }; } catch {}
+    return { text: data.text || '', confidence: Math.round(data.confidence || 0), words: boxes, dims, ms: Date.now() - t0 };
+  } finally {
+    if (pp !== file) fs.promises.unlink(pp).catch(() => {});
+  }
 }
 
 // ------------------------------------------------------------ forensics
@@ -96,31 +131,6 @@ function forensics(docPath, livePath) {
 // ------------------------------------------------------------- routes
 app.get('/api/health', (_q, r) => r.json({ ok: true, ts: new Date().toISOString() }));
 // --------------------------------------------------------- AUTHENTICATION
-
-const SESSION_COOKIE = 'sentinel_session';
-const loginAttempts = new Map();
-
-function readCookie(req, name) {
-  const cookies = (req.headers.cookie || '').split(';');
-
-  for (const item of cookies) {
-    const index = item.indexOf('=');
-    if (index < 0) continue;
-
-    const key = item.slice(0, index).trim();
-    const value = item.slice(index + 1).trim();
-
-    if (key === name) {
-      try {
-        return decodeURIComponent(value);
-      } catch {
-        return null;
-      }
-    }
-  }
-
-  return null;
-}
 
 function setSessionCookie(res, token, expiresAt) {
   const maxAge = Math.max(
@@ -149,78 +159,31 @@ function clearSessionCookie(res) {
   ].join('; '));
 }
 
-function requireAuth(req, res, next) {
-  const token = readCookie(req, SESSION_COOKIE);
-  const session = getSession(token);
-
-  if (!session) {
-    clearSessionCookie(res);
-    return res.status(401).json({
-      error: 'Authentication required.'
-    });
-  }
-
-  req.user = session.user;
-  req.csrfToken = session.csrfToken;
-
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-    const supplied = req.get('X-CSRF-Token');
-
-    if (!supplied || supplied !== session.csrfToken) {
-      return res.status(403).json({
-        error: 'Invalid CSRF token.'
-      });
-    }
-  }
-
-  next();
-}
-
-function requireAdmin(req, res, next) {
-  if (req.user?.role !== 'admin') {
-    return res.status(403).json({
-      error: 'Administrator access required.'
-    });
-  }
-
-  next();
-}
-
 // Login
 app.post('/api/auth/login', async (req, res) => {
   try {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
-
-    const previous = loginAttempts.get(ip) || {
-      count: 0,
-      resetAt: now + 15 * 60 * 1000
-    };
-
-    if (now > previous.resetAt) {
-      previous.count = 0;
-      previous.resetAt = now + 15 * 60 * 1000;
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || username.length > 32 ||
+        typeof password !== 'string' || password.length > 128) {
+      return res.status(400).json({ error: 'Enter a valid username and password.' });
     }
 
-    if (previous.count >= 5) {
+    if (!recordLoginAttempt(username, ip).allowed) {
       return res.status(429).json({
         error: 'Too many login attempts. Try again in 15 minutes.'
       });
     }
 
-    const { username, password } = req.body || {};
     const user = await verifyCredentials(username, password);
 
     if (!user) {
-      previous.count += 1;
-      loginAttempts.set(ip, previous);
-
       return res.status(401).json({
         error: 'Invalid username or password.'
       });
     }
 
-    loginAttempts.delete(ip);
+    clearLoginThrottle(username, ip);
 
     const session = createSession(user.id);
 
@@ -319,15 +282,39 @@ app.get('/uploads/:filename', requireAuth, (req, res) => {
 app.post('/api/screen', upload.fields([{ name: 'document', maxCount: 1 }, { name: 'live', maxCount: 1 }]),
   async (req, res) => {
     const t0 = Date.now();
+    const requestUploads = Object.values(req.files || {}).flat();
+    let requestArtifacts = [];
+    let screeningStored = false;
     try {
       const doc = req.files?.document?.[0];
-      if (!doc) return res.status(400).json({ error: 'No document image supplied.' });
+      if (!doc) {
+        await removeRequestUploads(requestUploads);
+        return res.status(400).json({ error: 'No document image supplied.' });
+      }
       const live = req.files?.live?.[0];
-      const docType = (req.body.docType || 'passport').toLowerCase();
-      const checkpoint = req.body.checkpoint || 'BOM-T2-IMM-04';
+      try {
+        await validateImageUpload(doc);
+        await validateImageUpload(live);
+      } catch {
+        await removeRequestUploads(requestUploads);
+        return res.status(400).json({ error: 'The document or live capture is not a supported, readable image.' });
+      }
+      const suppliedType = req.body.docType ?? 'passport';
+      const docType = typeof suppliedType === 'string' ? suppliedType.trim().toLowerCase() : '';
+      if (!['passport', 'visa', 'national_id', 'license', 'permit'].includes(docType)) {
+        return res.status(400).json({ error: 'Unsupported document type.' });
+      }
+      const suppliedCheckpoint = req.body.checkpoint ?? 'BOM-T2-IMM-04';
+      if (typeof suppliedCheckpoint !== 'string' || suppliedCheckpoint.length > 80) {
+        return res.status(400).json({ error: 'Invalid checkpoint value.' });
+      }
+      const checkpoint = suppliedCheckpoint.trim() || 'BOM-T2-IMM-04';
       const officer = req.user.username;
 
       const [ocrRes, fx] = await Promise.all([ocr(doc.path), forensics(doc.path, live?.path)]);
+      requestArtifacts = [fx.artifacts?.ela_overlay, fx.artifacts?.face_crop]
+        .filter(Boolean)
+        .map((filename) => ({ path: path.join(UP, path.basename(filename)) }));
 
       const { fields, sources, mrz, lineCount, allDates } = extractFields(ocrRes.text, docType);
       const wl = getWatchlist();
@@ -368,6 +355,7 @@ app.post('/api/screen', upload.fields([{ name: 'document', maxCount: 1 }, { name
           fields.dateOfBirth || null, fields.dateOfExpiry || fields.validUntil || null,
           risk.score, risk.band, risk.decision, fx.face?.similarity ?? null,
           JSON.stringify(payload));
+      screeningStored = true;
 
       logAudit(officer, 'SCREEN', id,
         `${docType} · risk ${risk.score} (${risk.band}) · ${findings.filter(f => f.severity !== 'info').length} findings`);
@@ -385,8 +373,9 @@ app.post('/api/screen', upload.fields([{ name: 'document', maxCount: 1 }, { name
 
       res.json(payload);
     } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: e.message });
+      if (!screeningStored) await removeRequestUploads([...requestUploads, ...requestArtifacts]);
+      console.error('Screening request failed:', e.message);
+      res.status(500).json({ error: 'Screening could not be completed. Please retry or refer for manual review.' });
     }
   });
 
@@ -507,6 +496,12 @@ if (fs.existsSync(dist)) {
   app.use(express.static(dist));
   app.get(/^(?!\/api|\/uploads).*/, (_q, r) => r.sendFile(path.join(dist, 'index.html')));
 }
+
+app.use((error, _req, res, _next) => {
+  if (res.headersSent) return;
+  const status = error?.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+  res.status(status).json({ error: status === 413 ? 'Upload is too large.' : 'Request could not be processed.' });
+});
 
 
 const PORT = process.env.PORT || 4000;

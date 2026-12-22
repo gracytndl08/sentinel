@@ -3,11 +3,11 @@
 // signals escalate but a single low-confidence signal never dominates.
 
 const W = {
-  validation: 0.30,
-  tampering: 0.30,
-  face: 0.22,
-  metadata: 0.10,
-  quality: 0.08,
+  validation: 0.38,
+  tampering: 0.38,
+  face: 0,
+  metadata: 0.13,
+  quality: 0.11,
 };
 
 export function computeRisk({ findings, forensics, ocrConfidence, faceResult, docType }) {
@@ -37,15 +37,9 @@ export function computeRisk({ findings, forensics, ocrConfidence, faceResult, do
   const tamperingMax = Math.max(...parts.map((p) => p.v));
   const tampering = Math.min(100, 0.25 * tamperingMean + 0.75 * tamperingMax);
 
-  // --- face component
-  let face = 20;
-  if (faceResult?.verdict === 'MATCH') face = Math.max(0, 40 - (faceResult.similarity - 62) * 1.1);
-  else if (faceResult?.verdict === 'REVIEW') face = 55;
-  else if (faceResult?.verdict === 'MISMATCH') face = Math.min(100, 100 - faceResult.similarity * 0.6);
-  else if (faceResult?.verdict === 'NO_FACE_IN_LIVE_CAPTURE') face = 45;
-  else if (faceResult && !faceResult.document_face_found) face = 55;
-  else face = 22; // no live capture supplied — neutral-ish, officer must do visual check
-  if (faceResult?.faces_in_document > 1) face = Math.min(100, face + 18);
+  // Biometric comparison remains visible as an officer aid but never changes a
+  // score, band, or recommended disposition.
+  const face = 0;
 
   const metadata = t.metadata?.score || 0;
   const quality = Math.max(0, 100 - (ocrConfidence ?? 60) * 1.05);
@@ -60,16 +54,14 @@ export function computeRisk({ findings, forensics, ocrConfidence, faceResult, do
   if (findings.some((f) => f.code === 'EXPIRED')) score = Math.max(score, 78);
   if (findings.some((f) => f.code === 'WATCHLIST' && f.severity === 'critical')) score = Math.max(score, 92);
   if (findings.some((f) => f.code === 'PHOTO_SWAP' && f.severity === 'critical')) score = Math.max(score, 80);
-  if (faceResult?.verdict === 'MISMATCH') score = Math.max(score, 80);
+  // An unavailable forensic check is incomplete evidence, never a clean result.
+  if (findings.some((f) => f.code === 'FORENSICS_UNAVAILABLE')) score = Math.max(score, 45);
 
   score = Math.round(Math.max(0, Math.min(100, score)));
   const band = score >= 75 ? 'HIGH' : score >= 45 ? 'MEDIUM' : score >= 20 ? 'LOW' : 'CLEAR';
-  const decision = {
-    HIGH: 'REFER TO SECONDARY INSPECTION',
-    MEDIUM: 'MANUAL OFFICER REVIEW',
-    LOW: 'PROCEED WITH SPOT CHECK',
-    CLEAR: 'CLEAR FOR PROCESSING',
-  }[band];
+  // Risk bands are indicators only. The application never auto-admits, refuses,
+  // clears, or refers a person; a qualified officer records the disposition.
+  const decision = 'OFFICER REVIEW REQUIRED';
 
   return {
     score, band, decision,
@@ -84,7 +76,13 @@ export function tamperingFindings(t) {
   const add = (severity, code, title, detail) =>
     out.push({ severity, code, title, detail, module: 'Tampering', weight: 0 });
 
-  if (!t) return out;
+  const requiredSignals = ['ela', 'copy_move', 'noise', 'text_geometry', 'stamps', 'metadata', 'mrz_band', 'portrait_splice', 'face'];
+  const incomplete = !t || typeof t !== 'object' || t.error || requiredSignals.some((key) => !t[key]);
+  if (incomplete) {
+    add('medium', 'FORENSICS_UNAVAILABLE', 'Forensic analysis incomplete',
+      'The image analysis worker did not return a usable result. Treat the forensic checks as unavailable and refer the document for manual review.');
+    return out;
+  }
   if ((t.ela?.score || 0) > 55)
     add('high', 'ELA', 'Error level analysis shows localised recompression',
       `Residual dispersion ratio ${t.ela.dispersion} with ${t.ela.hotspots.length} high-energy blocks. Regions that were pasted or re-rendered compress differently from the surrounding scan.`);

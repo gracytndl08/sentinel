@@ -14,13 +14,14 @@ export function Panel({ title, right, children, tight }) {
 }
 
 export function Meter({ label, value, color }) {
-  const v = Math.max(0, Math.min(100, value || 0));
+  const unavailable = value == null || Number.isNaN(Number(value));
+  const v = unavailable ? 0 : Math.max(0, Math.min(100, Number(value)));
   const c = color || (v >= 70 ? '#7f1d1d' : v >= 40 ? '#926b00' : '#2f6b46');
   return (
     <div className="meter">
       <div className="lbl">{label}</div>
       <div className="bar"><i style={{ width: v + '%', background: c }} /></div>
-      <div className="n">{Math.round(v)}</div>
+      <div className="n">{unavailable ? 'n/a' : Math.round(v)}</div>
     </div>
   );
 }

@@ -36,6 +36,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ------------------------------------------------------------- shell */
 .shell { display: grid; grid-template-columns: 212px 1fr; min-height: 100vh; }
+.login-shell {
+  grid-template-columns: 1fr;
+}
 
 .rail {
   background: var(--ink);
@@ -275,3 +278,24 @@ pre.ocr {
 .notice { border-left: 3px solid var(--accent); background: #fdf3ed; padding: 9px 11px; font-size: 12px; }
 .notice.warn { border-color: var(--amber); background: #fdf8e8; }
 .notice.good { border-color: var(--accent-2); background: #eef7f0; }
+.portrait-review-notice {
+  border: 2px solid #8f1d16;
+  border-left-width: 8px;
+  background: #fff0ee;
+  color: #57140f;
+  font-size: 14px;
+  line-height: 1.55;
+  padding: 12px 14px;
+}
+.portrait-review-title {
+  display: block;
+  color: #8f1d16;
+  font-weight: 800;
+  letter-spacing: .07em;
+  margin-bottom: 3px;
+}
+.portrait-review-image { outline: 4px solid #a5261e; outline-offset: 2px; }
+.login-shell input {
+  width: 100%;
+  box-sizing: border-box;
+}

@@ -5,9 +5,12 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(__dirname, '..', 'data');
-fs.mkdirSync(DATA, { recursive: true });
+const DB_PATH = process.env.SENTINEL_DB_PATH || path.join(DATA, 'sentinel.db');
+if (DB_PATH !== ':memory:') fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
-export const db = new Database(path.join(DATA, 'sentinel.db'));
+// Tests can use SQLite's in-memory database without opening the operator's local store.
+// Production keeps the existing project-local location unless explicitly configured.
+export const db = new Database(DB_PATH);
 db.pragma('foreign_keys = ON');
 
 db.exec(`
@@ -79,6 +82,12 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expiry
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user
   ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  attempt_key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  reset_at INTEGER NOT NULL
+);
 `);
 
 const seed = [

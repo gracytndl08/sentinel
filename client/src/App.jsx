@@ -108,7 +108,7 @@ export default function App() {
   };
 
   if (authLoading) {
-    return <div className="shell"><main className="main"><div className="page">Checking login session...</div></main></div>;
+   return <div className="shell"><main className="main"><div className="page">Checking login session...</div></main></div>;
   }
 
   if (!user) {
@@ -568,7 +568,7 @@ function AuditView() {
   const [rows, setRows] = useState([]);
   useEffect(() => { api.audit().then(setRows).catch(() => {}); }, []);
   return (
-    <Panel title="Immutable audit trail" tight right={<Tag>{rows.length} events</Tag>}>
+    <Panel title="Audit trail" tight right={<Tag>{rows.length} events</Tag>}>
       <div className="scrollx">
         <table>
           <thead><tr><th>#</th><th>Timestamp</th><th>Actor</th><th>Action</th><th>Subject</th><th>Detail</th></tr></thead>
@@ -625,22 +625,21 @@ function AboutView() {
           </p>
           <h3 style={{ fontSize: 13, margin: '12px 0 5px' }}>Module 4 — Face verification</h3>
           <p className="hint">
-            Haar cascades locate the portrait on the document and the face in the live booth capture.
-            The two crops are compared with a blended metric: cosine distance over an 8×8 grid of
-            oriented-gradient histograms, plus the ORB descriptor inlier ratio. Above 62% is treated as
-            a match, 48–62% as officer review, below 48% as a mismatch.
+            Existing face comparison is shown as an informational aid only. It does not contribute to
+            the risk score or recommended disposition. Any identity assessment and consequential action
+            require a qualified officer's independent review.
           </p>
         </Panel>
       </div>
       <div>
         <Panel title="Scoring thresholds">
           <table>
-            <thead><tr><th>Band</th><th>Score</th><th>Action</th></tr></thead>
+            <thead><tr><th>Band</th><th>Score</th><th>Meaning</th></tr></thead>
             <tbody>
-              {[['CLEAR', '0 – 19', 'Clear for processing'],
-                ['LOW', '20 – 44', 'Proceed with spot check'],
-                ['MEDIUM', '45 – 74', 'Manual officer review'],
-                ['HIGH', '75 – 100', 'Refer to secondary inspection']].map(([b, s, a]) => (
+              {[['CLEAR', '0 – 19', 'Lower indicator; officer review still required'],
+                ['LOW', '20 – 44', 'Elevated indicator for officer review'],
+                ['MEDIUM', '45 – 74', 'Manual review indicator'],
+                ['HIGH', '75 – 100', 'Higher indicator; officer assesses next steps']].map(([b, s, a]) => (
                   <tr key={b}>
                     <td><span className="tag" style={{ color: bandColor(b), borderColor: bandColor(b) }}>{b}</span></td>
                     <td className="mono tiny">{s}</td><td className="tiny">{a}</td>
@@ -655,17 +654,19 @@ function AboutView() {
             <li>A document photographed through a glossy laminate can produce false portrait-splice signals.</li>
             <li>Face comparison here is a classical descriptor method, not a deep embedding — it is
               deliberately conservative and should gate a human check, never replace it.</li>
+            <li>Face comparison is informational only; it is not identity proof and does not affect
+              the score or disposition.</li>
             <li>Chip (eMRTD) reading, UV and infrared imaging and hologram verification require
               dedicated hardware and are out of scope for this software-only build.</li>
-            <li>No image or biometric leaves the terminal; records persist locally for the retention window.</li>
+            <li>Images and records are stored locally. Automatic retention and deletion are not configured.</li>
           </ul>
         </Panel>
         <Panel title="Data protection">
           <p className="hint" style={{ margin: 0 }}>
-            Captures, extracted fields and decisions are written to a local encrypted-at-rest store with a
-            full audit trail of every read, decision and watchlist change. Officer identity is recorded
-            against each disposition so that any downstream investigation can reconstruct exactly what the
-            system showed and what the officer decided.
+            Captures and records are stored in local files and SQLite. This application does not encrypt
+            those files at rest, and its audit log is not tamper-evident. Screening, login, decision and
+            watchlist changes are recorded; ordinary reads are not. Protect the host and its storage, and
+            have an officer independently review the evidence before recording a disposition.
           </p>
         </Panel>
       </div>
@@ -694,7 +695,7 @@ function LoginView({ onLogin, serverOnline }) {
   };
 
   return (
-    <div className="shell">
+    <div className="shell login-shell">
       <main className="main">
         <div className="page" style={{
           maxWidth: 430,

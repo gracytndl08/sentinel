@@ -18,6 +18,8 @@ export default function Result({ result, officer, onChanged }) {
   const findings = [...(result.findings || [])].sort(
     (a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity]);
   const real = findings.filter((x) => x.severity !== 'info');
+  const forensicsUnavailable = findings.some((x) => x.code === 'FORENSICS_UNAVAILABLE');
+  const signalValue = (value) => forensicsUnavailable ? null : value;
 
   const decide = async (action) => {
     await api.decide({ id: result.id, action, officer, note });
@@ -27,6 +29,7 @@ export default function Result({ result, officer, onChanged }) {
 
   const face = f.face || {};
   const faceTag = { MATCH: 'info', REVIEW: 'med', MISMATCH: 'crit' }[face.verdict] || 'low';
+  const manualPortraitReview = ['MISMATCH', 'REVIEW'].includes(face.verdict);
 
   return (
     <div>
@@ -39,7 +42,7 @@ export default function Result({ result, officer, onChanged }) {
         <div className="detail">
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 240 }}>
-              <div className="label">Recommended action</div>
+              <div className="label">Screening indicator · officer decision required</div>
               <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 5 }}>{r.decision}</div>
               <div className="mono tiny dim">
                 {result.id} · {TYPE_LABEL[result.docType] || result.docType} · {result.checkpoint} ·
@@ -47,7 +50,7 @@ export default function Result({ result, officer, onChanged }) {
               </div>
             </div>
             <div style={{ color: r.band === 'CLEAR' ? '#14532d' : r.band === 'HIGH' ? '#7f1d1d' : '#9a6b00' }}>
-              <span className="stamp">{r.band === 'CLEAR' ? 'CLEARED' : r.band === 'HIGH' ? 'DETAIN / REFER' : 'INSPECT'}</span>
+              <span className="stamp">OFFICER REVIEW</span>
             </div>
           </div>
           <div className="rule" />
@@ -59,13 +62,24 @@ export default function Result({ result, officer, onChanged }) {
               MRZ {result.mrz?.present ? (result.mrz.allChecksPass ? 'verified' : 'checksum fail') : 'absent'}
             </Tag>
             <Tag kind={result.ocr.confidence >= 70 ? 'info' : 'med'}>OCR {result.ocr.confidence}%</Tag>
-            <Tag kind={faceTag}>
-             Face {face.similarity != null ? face.similarity + '%' : (face.verdict ?? 'not available').replace(/_/g, ' ').toLowerCase()}
-            </Tag>
+            {manualPortraitReview ? (
+              <Tag kind="crit">PORTRAIT COMPARISON FLAG · OFFICER CHECK</Tag>
+            ) : (
+              <Tag kind={faceTag}>Face comparison (not scored)</Tag>
+            )}
             {result.watchlistHits?.length > 0 && <Tag kind="crit">{result.watchlistHits.length} database hit</Tag>}
           </div>
         </div>
       </div>
+
+      {manualPortraitReview && (
+        <div className="notice portrait-review-notice" role="alert" style={{ marginTop: 12 }}>
+          <span className="portrait-review-title">COMPARISON FLAG — MANUAL CHECK REQUIRED</span>
+          <div>The comparison tool flagged a possible difference between the document portrait and live
+            capture. This is not an identity finding. Compare both images independently; the flag does not
+            change the risk score or disposition.</div>
+        </div>
+      )}
 
       {result.multipleIdentityAlert && (
         <div className="notice" style={{ marginTop: 12 }}>
@@ -151,22 +165,28 @@ export default function Result({ result, officer, onChanged }) {
             )}
             {tab === 'signals' && (
               <div style={{ padding: 12 }}>
-                {r.tamperingBreakdown.map((s) => (
+                {forensicsUnavailable && (
+                  <div className="notice warn" style={{ marginBottom: 10 }}>
+                    Forensic signals and provenance metadata are unavailable for this screening. They are
+                    incomplete checks, not zero findings; refer the document for manual review.
+                  </div>
+                )}
+                {!forensicsUnavailable && r.tamperingBreakdown.map((s) => (
                   <Meter key={s.signal} label={s.signal} value={s.score} />
                 ))}
                 <div className="rule" />
                 <div className="grid g2">
                   <KV items={[
-                    ['ELA dispersion', f.ela?.dispersion],
-                    ['ELA hotspots', f.ela?.hotspots?.length],
-                    ['Clone pairs', f.copy_move?.pairs?.length ?? 0],
+                    ['ELA dispersion', signalValue(f.ela?.dispersion)],
+                    ['ELA hotspots', signalValue(f.ela?.hotspots?.length)],
+                    ['Clone pairs', signalValue(f.copy_move?.pairs?.length)],
                     ['Noise σ mean', f.noise?.sigma_mean],
                     ['Noise σ spread', f.noise?.sigma_std],
                   ]} />
                   <KV items={[
-                    ['Text rows', f.text_geometry?.lines],
-                    ['Row anomalies', f.text_geometry?.anomalies?.length ?? 0],
-                    ['Seals found', f.stamps?.count ?? 0],
+                    ['Text rows', signalValue(f.text_geometry?.lines)],
+                    ['Row anomalies', signalValue(f.text_geometry?.anomalies?.length)],
+                    ['Seals found', signalValue(f.stamps?.count)],
                     ['Sharpness Δ', f.portrait_splice?.sharpness_delta],
                     ['Noise Δ', f.portrait_splice?.noise_delta],
                   ]} />
@@ -207,19 +227,19 @@ export default function Result({ result, officer, onChanged }) {
             )}
           </Panel>
 
-          <Panel title="Module 4 · Face verification"
-            right={<Tag kind={faceTag}>{(face.verdict ?? 'not available').replace(/_/g, ' ')}</Tag>}>
+          <Panel title="Module 4 · Face comparison (informational)"
+            right={<Tag kind={manualPortraitReview ? 'crit' : faceTag}>{manualPortraitReview ? 'MANUAL CHECK' : (face.verdict ?? 'not available').replace(/_/g, ' ')}</Tag>}>
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
               <div>
                 <div className="label" style={{ marginBottom: 4 }}>Document portrait</div>
                 {result.files.faceCrop
-                  ? <img src={result.files.faceCrop} alt="portrait extracted from document" style={{ width: 108, border: '1px solid var(--line-hard)', display: 'block' }} />
+                  ? <img className={manualPortraitReview ? 'portrait-review-image' : ''} src={result.files.faceCrop} alt="portrait extracted from document" style={{ width: 108, border: '1px solid var(--line-hard)', display: 'block' }} />
                   : <div style={{ width: 108, height: 108, border: '1px dashed var(--line-hard)', display: 'grid', placeItems: 'center' }} className="faint tiny">none</div>}
               </div>
               <div>
                 <div className="label" style={{ marginBottom: 4 }}>Live capture</div>
                 {result.files.live
-                  ? <img src={result.files.live} alt="live capture of traveller" style={{ width: 108, height: 108, objectFit: 'cover', border: '1px solid var(--line-hard)', display: 'block' }} />
+                  ? <img className={manualPortraitReview ? 'portrait-review-image' : ''} src={result.files.live} alt="live capture of traveller" style={{ width: 108, height: 108, objectFit: 'cover', border: '1px solid var(--line-hard)', display: 'block' }} />
                   : <div style={{ width: 108, height: 108, border: '1px dashed var(--line-hard)', display: 'grid', placeItems: 'center' }} className="faint tiny">not supplied</div>}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -246,9 +266,9 @@ export default function Result({ result, officer, onChanged }) {
 
           <Panel title="Risk composition">
             <Meter label="Document validation" value={r.components.validation} />
-            <Meter label="Tampering forensics" value={r.components.tampering} />
-            <Meter label="Face verification" value={r.components.face} />
-            <Meter label="Metadata provenance" value={r.components.metadata} />
+            <Meter label={forensicsUnavailable ? 'Tampering forensics (unavailable)' : 'Tampering forensics'} value={forensicsUnavailable ? null : r.components.tampering} />
+            <Meter label="Face comparison (not scored)" value={r.components.face} />
+            <Meter label={forensicsUnavailable ? 'Metadata provenance (unavailable)' : 'Metadata provenance'} value={forensicsUnavailable ? null : r.components.metadata} />
             <Meter label="Capture quality" value={r.components.quality} />
             <div className="rule" />
             <p className="hint">
@@ -260,13 +280,14 @@ export default function Result({ result, officer, onChanged }) {
           </Panel>
 
           <Panel title="Provenance / metadata">
+            {forensicsUnavailable && <div className="notice warn" style={{ marginBottom: 10 }}>Metadata checks were unavailable, not clear.</div>}
             <KV items={[
-              ['Format', f.metadata?.format],
-              ['Pixel size', f.metadata?.size ? f.metadata.size.join(' × ') : null],
-              ['EXIF present', f.metadata?.has_exif ? 'yes' : 'no'],
-              ['Camera', f.metadata?.camera],
-              ['Software', f.metadata?.software],
-              ['Captured', f.metadata?.datetime],
+              ['Format', signalValue(f.metadata?.format)],
+              ['Pixel size', signalValue(f.metadata?.size ? f.metadata.size.join(' × ') : null)],
+              ['EXIF present', signalValue(f.metadata ? (f.metadata.has_exif ? 'yes' : 'no') : null)],
+              ['Camera', signalValue(f.metadata?.camera)],
+              ['Software', signalValue(f.metadata?.software)],
+              ['Captured', signalValue(f.metadata?.datetime)],
             ]} />
           </Panel>
 

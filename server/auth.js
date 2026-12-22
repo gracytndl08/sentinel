@@ -138,8 +138,34 @@ export function revokeSession(token) {
 }
 
 export function cleanupExpiredSessions() {
-  return db.prepare('DELETE FROM sessions WHERE expires_at <= ?')
-    .run(Date.now()).changes;
+  const now = Date.now();
+  const sessions = db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now).changes;
+  db.prepare('DELETE FROM login_attempts WHERE reset_at <= ?').run(now);
+  return sessions;
+}
+
+const LOGIN_WINDOW = 15 * 60 * 1000;
+const LOGIN_LIMIT = 5;
+function loginKey(username, ip) {
+  return crypto.createHash('sha256')
+    .update(`${String(username || '').trim().toLowerCase()}\0${String(ip || 'unknown')}`)
+    .digest('hex');
+}
+
+export function recordLoginAttempt(username, ip) {
+  const key = loginKey(username, ip);
+  const now = Date.now();
+  db.prepare(`INSERT INTO login_attempts (attempt_key, count, reset_at) VALUES (?, 1, ?)
+    ON CONFLICT(attempt_key) DO UPDATE SET
+      count = CASE WHEN reset_at <= ? THEN 1 ELSE count + 1 END,
+      reset_at = CASE WHEN reset_at <= ? THEN excluded.reset_at ELSE reset_at END`)
+    .run(key, now + LOGIN_WINDOW, now, now);
+  const row = db.prepare('SELECT count, reset_at FROM login_attempts WHERE attempt_key = ?').get(key);
+  return { allowed: row.count <= LOGIN_LIMIT, remaining: Math.max(0, LOGIN_LIMIT - row.count), resetAt: row.reset_at };
+}
+
+export function clearLoginThrottle(username, ip) {
+  db.prepare('DELETE FROM login_attempts WHERE attempt_key = ?').run(loginKey(username, ip));
 }
 
 export async function bootstrapAdminFromEnv() {

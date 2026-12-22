@@ -165,7 +165,7 @@ export function extractFields(text, docType) {
   set('gender', sexV && sexV.trim().toUpperCase()[0], 'VIZ');
 
   const pob = grabAfter(lines, [
-    /\b(PLACE\s+OF\s+BIRTH|BIRTH\s+PLACE|PLACE\s+DE\s+NAISSANCE|LIEU\s+DE\s+NAISSANCE)\b/i,
+    /\b(PLACE\s+OF\s+BIRTH|PLACE\s+OF\s+BRITH|PLACE\s+0F\s+BIRTH|BIRTH\s+PLACE|BIRTHPLACE|PLACE\s+DE\s+NAISSANCE|LIEU\s+DE\s+NAISSANCE|VILLE\s+DE\s+NAISSANCE)\b/i,
   ]);
   set('placeOfBirth', pob, 'VIZ');
   const auth = grabAfter(lines, [/\b(AUTHORITY|ISSUING AUTHORITY|ISSUED BY)\b/]);
