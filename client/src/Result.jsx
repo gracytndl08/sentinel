@@ -111,7 +111,7 @@ const r = {
             </Tag>
             <Tag kind={safeOcr.confidence >= 70 ? 'info' : 'med'}>OCR {safeOcr.confidence}%</Tag>
             <Tag kind={faceTag}>
-               Face {face.similarity != null ? face.similarity + '%' : (face.verdict || 'not run').replace(/_/g, ' ').toLowerCase()}
+             Face {face.similarity != null ? face.similarity + '%' : (face.verdict ?? 'not available').replace(/_/g, ' ').toLowerCase()}
             </Tag>
             {result.watchlistHits?.length > 0 && <Tag kind="crit">{result.watchlistHits.length} database hit</Tag>}
           </div>
@@ -258,8 +258,8 @@ const r = {
             )}
           </Panel>
 
-          <Panel title="Module 4 Â· Face verification"
-             right={<Tag kind={faceTag}>{(face.verdict || 'NOT RUN').replace(/_/g, ' ')}</Tag>}>
+          <Panel title="Module 4 - Face verification"
+            right={<Tag kind={faceTag}>{(face.verdict ?? 'NOT RUN').replace(/_/g, ' ')}</Tag>}>
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
               <div>
                 <div className="label" style={{ marginBottom: 4 }}>Document portrait</div>
