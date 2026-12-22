@@ -80,3 +80,32 @@ export function logAudit(actor, action, subject, detail) {
   db.prepare('INSERT INTO audit (ts, actor, action, subject, detail) VALUES (?,?,?,?,?)')
     .run(new Date().toISOString(), actor || 'system', action, subject || '', detail || '');
 }
+
+// ------------------------------------------------ AUTHENTICATION
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS officers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'officer',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  officer_id INTEGER NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (officer_id) REFERENCES officers(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_token
+ON sessions(token_hash);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_expiry
+ON sessions(expires_at);
+`);

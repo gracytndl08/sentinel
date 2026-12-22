@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import Result from './Result.jsx';
 import { Panel, Tag, Logo, Empty, Donut, Bars, Sparkline, bandColor, Meter } from './ui.jsx';
+import Login from './Login.jsx';
 
 const DOC_TYPES = [
   ['passport', 'Passport'],
@@ -23,13 +24,27 @@ const NAV = [
 
 export default function App() {
   const [view, setView] = useState('screen');
-  const [officer, setOfficer] = useState(localStorage.getItem('officer') || 'Insp. R. Deshmukh (BDG-4471)');
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [officer, setOfficer] = useState('');
   const [online, setOnline] = useState(true);
   const [clock, setClock] = useState(new Date());
   const [result, setResult] = useState(null);
   const [refresh, setRefresh] = useState(0);
 
-  useEffect(() => { localStorage.setItem('officer', officer); }, [officer]);
+  useEffect(() => {
+  api.me()
+    .then((data) => {
+      setOfficer(data.officer.name);
+      setIsLoggedIn(true);
+    })
+    .catch(() => {
+      setIsLoggedIn(false);
+    })
+    .finally(() => {
+      setAuthChecking(false);
+    });
+}, []);
   useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => {
     const p = () => api.health().then(() => setOnline(true)).catch(() => setOnline(false));
@@ -45,6 +60,30 @@ export default function App() {
   }, []);
 
   const open = async (id) => { const r = await api.get(id); setResult(r); setView('screen'); window.scrollTo(0, 0); };
+  const handleLogout = async () => {
+  try {
+    await api.logout();
+  } catch (error) {
+    console.error('Logout error:', error);
+  } finally {
+    setIsLoggedIn(false);
+    setOfficer('');
+    setResult(null);
+    setView('screen');
+  }
+};
+
+    if (authChecking) {
+  return <div className="login-page">Checking session...</div>;
+}
+
+if (!isLoggedIn) {
+  return <Login onLogin={(user) => {
+    setOfficer(user.name);
+    setIsLoggedIn(true);
+  }} />;
+}
+  
 
   return (
     <div className="shell">
@@ -74,8 +113,22 @@ export default function App() {
           <span className="crumb">/ {view}</span>
           <div className="spacer" />
           <span className="label" style={{ letterSpacing: '.1em' }}>Duty officer</span>
-          <input type="text" value={officer} onChange={(e) => setOfficer(e.target.value)}
-            style={{ width: 250, padding: '3px 7px', fontSize: 12 }} />
+          <input
+  type="text"
+  value={officer}
+  readOnly
+  style={{ width: 250, padding: '3px 7px', fontSize: 12, cursor: 'default' }}
+/>
+          <button
+  onClick={handleLogout}
+  style={{
+    padding: '6px 12px',
+    marginRight: 12,
+    cursor: 'pointer'
+  }}
+>
+  LOGOUT
+</button>
           <span className="clock">{clock.toLocaleTimeString('en-GB')}</span>
         </div>
         <div className="page">

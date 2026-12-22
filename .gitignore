@@ -5,3 +5,15 @@ uploads/*
 data/*.db
 data/*.db-*
 data/tessdata/
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Local backups and accidental nested project
+client/src/Result.jsx.broken-backup
+sentinel-havra/
+
+# Local officer account setup utility
+server/create-officer.js

@@ -11,6 +11,13 @@ import { createWorker } from 'tesseract.js';
 
 import { db, getWatchlist, logAudit } from './db.js';
 import { extractFields } from './extract.js';
+import {
+  hashPassword,
+  verifyPassword,
+  createSession,
+  deleteSession,
+  requireAuth
+} from './auth.js';
 import { runValidation } from './validate.js';
 import { computeRisk, tamperingFindings } from './risk.js';
 
@@ -20,8 +27,34 @@ const UP = path.join(ROOT, 'uploads');
 fs.mkdirSync(UP, { recursive: true });
 
 const app = express();
-app.use(cors());
+
+app.use(cors({
+  origin: true,
+  credentials: true
+}));
+
 app.use(express.json({ limit: '2mb' }));
+
+const COOKIE_NAME = 'sentinel_session';
+
+function setSessionCookie(res, token, expiresAt) {
+  res.cookie(COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    expires: new Date(expiresAt),
+    path: '/'
+  });
+}
+
+function clearSessionCookie(res) {
+  res.clearCookie(COOKIE_NAME, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/'
+  });
+}
 app.use('/uploads', express.static(UP, { maxAge: '1h' }));
 
 const upload = multer({
@@ -87,7 +120,71 @@ function forensics(docPath, livePath) {
 }
 
 // ------------------------------------------------------------- routes
+
+// ------------------------------------------------ AUTH ROUTES
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim();
+    const password = String(req.body?.password || '');
+
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required.' });
+    }
+
+    const officer = db.prepare(`
+      SELECT id, name, email, password_hash, role
+      FROM officers
+      WHERE email = ? COLLATE NOCASE AND active = 1
+    `).get(email);
+
+    if (!officer || !(await verifyPassword(password, officer.password_hash))) {
+      return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    const session = createSession(officer.id);
+    setSessionCookie(res, session.token, session.expiresAt);
+
+    logAudit(officer.name, 'LOGIN', officer.id, 'Officer signed in');
+
+    res.json({
+      ok: true,
+      officer: {
+        id: officer.id,
+        name: officer.name,
+        email: officer.email,
+        role: officer.role
+      }
+    });
+  } catch (error) {
+    console.error('Login error:', error);
+    res.status(500).json({ error: 'Unable to sign in.' });
+  }
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const cookies = req.headers.cookie || '';
+  const part = cookies.split(';').map(x => x.trim())
+    .find(x => x.startsWith(COOKIE_NAME + '='));
+  const token = part ? decodeURIComponent(part.slice(COOKIE_NAME.length + 1)) : null;
+
+  if (token) {
+    const officer = req.officer || null;
+    deleteSession(token);
+    if (officer) logAudit(officer.name, 'LOGOUT', officer.id, 'Officer signed out');
+  }
+
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({ officer: req.officer });
+});
+
 app.get('/api/health', (_q, r) => r.json({ ok: true, ts: new Date().toISOString() }));
+// Protect all remaining API routes
+app.use('/api', requireAuth);
 
 app.post('/api/screen', upload.fields([{ name: 'document', maxCount: 1 }, { name: 'live', maxCount: 1 }]),
   async (req, res) => {
@@ -98,7 +195,7 @@ app.post('/api/screen', upload.fields([{ name: 'document', maxCount: 1 }, { name
       const live = req.files?.live?.[0];
       const docType = (req.body.docType || 'passport').toLowerCase();
       const checkpoint = req.body.checkpoint || 'BOM-T2-IMM-04';
-      const officer = req.body.officer || 'Unassigned';
+      const officer = req.officer.name;
 
       const [ocrRes, fx] = await Promise.all([ocr(doc.path), forensics(doc.path, live?.path)]);
 
@@ -182,7 +279,7 @@ app.get('/api/screenings/:id', (req, res) => {
 
 app.delete('/api/screenings/:id', (req, res) => {
   db.prepare('DELETE FROM screenings WHERE id = ?').run(req.params.id);
-  logAudit(req.query.officer, 'DELETE', req.params.id, 'record purged');
+  logAudit(req.officer.name, 'DELETE', req.params.id, 'record purged');
   res.json({ ok: true });
 });
 
@@ -204,12 +301,12 @@ app.post('/api/watchlist', (req, res) => {
     VALUES (?,?,?,?,?,?,?,?,datetime('now'))`).run(
     b.list_type || 'WATCH', (b.full_name || '').toUpperCase(), (b.document_number || '').toUpperCase(),
     b.dob || null, (b.nationality || '').toUpperCase(), b.reason || '', b.reference || 'MANUAL', b.authority || 'Local');
-  logAudit(b.officer, 'WATCHLIST_ADD', b.document_number || b.full_name, b.reason);
+  logAudit(req.officer.name, 'WATCHLIST_ADD', b.document_number || b.full_name, b.reason);
   res.json({ id: info.lastInsertRowid });
 });
 app.delete('/api/watchlist/:id', (req, res) => {
   db.prepare('DELETE FROM watchlist WHERE id = ?').run(req.params.id);
-  logAudit(req.query.officer, 'WATCHLIST_REMOVE', req.params.id, '');
+  logAudit(req.officer.name, 'WATCHLIST_REMOVE', req.params.id, '');
   res.json({ ok: true });
 });
 
@@ -217,7 +314,8 @@ app.get('/api/audit', (_q, res) =>
   res.json(db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 200').all()));
 
 app.post('/api/decision', (req, res) => {
-  const { id, action, officer, note } = req.body || {};
+  const { id, action, note } = req.body || {};
+  const officer = req.officer.name;
   const row = db.prepare('SELECT payload FROM screenings WHERE id = ?').get(id);
   if (!row) return res.status(404).json({ error: 'not found' });
   const p = JSON.parse(row.payload);

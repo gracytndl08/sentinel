@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import Viewer from './Viewer.jsx';
 import { Panel, Meter, Tag, KV, sevClass, SEV_ORDER } from './ui.jsx';
 import { api } from './api.js';
@@ -11,12 +11,63 @@ const TYPE_LABEL = {
 export default function Result({ result, officer, onChanged }) {
   const [tab, setTab] = useState('findings');
   const [note, setNote] = useState('');
-  const [saved, setSaved] = useState(result.officerDecision || null);
-  const r = result.risk;
-  const f = result.forensics || {};
-  const fields = result.fields || {};
-  const findings = [...(result.findings || [])].sort(
-    (a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity]);
+  const [saved, setSaved] = useState(result?.officerDecision || null);
+  const rawRisk = result?.risk || {};
+
+const r = {
+  ...rawRisk,
+  score: rawRisk.score ?? 0,
+  band: rawRisk.band ?? 'UNKNOWN',
+  decision: rawRisk.decision ?? 'Manual review required',
+
+  components: {
+    validation: 0,
+    tampering: 0,
+    face: 0,
+    metadata: 0,
+    quality: 0,
+    ...(rawRisk.components || {}),
+  },
+
+  weights: {
+    validation: 0,
+    tampering: 0,
+    face: 0,
+    metadata: 0,
+    quality: 0,
+    ...(rawRisk.weights || {}),
+  },
+
+  tamperingBreakdown: Array.isArray(rawRisk.tamperingBreakdown)
+    ? rawRisk.tamperingBreakdown
+    : [],
+};
+  const f = result?.forensics || {};
+  const fields = result?.fields || {};
+
+  const components = r.components || {};
+  const weights = r.weights || {};
+  const ocr = result?.ocr || {};
+  const safeOcr = {
+  confidence: ocr.confidence ?? 0,
+  text: ocr.text ?? '',
+  words: Array.isArray(ocr.words) ? ocr.words : [],
+  lines: ocr.lines ?? 0,
+  ms: ocr.ms ?? 0,
+};
+  const mrz = result?.mrz || {};
+  const safeMrz = {
+  present: mrz.present ?? false,
+  allChecksPass: mrz.allChecksPass ?? false,
+  type: mrz.type ?? 'Unknown',
+  lines: Array.isArray(mrz.lines) ? mrz.lines : [],
+  checks: Array.isArray(mrz.checks) ? mrz.checks : [],
+};
+  const files = result?.files || {};
+  const sources = result?.sources || {};
+  const findings = (Array.isArray(result?.findings) ? result.findings : []).slice().sort(
+  (a, b) => (SEV_ORDER[a.severity] ?? 99) - (SEV_ORDER[b.severity] ?? 99)
+);
   const real = findings.filter((x) => x.severity !== 'info');
 
   const decide = async (action) => {
@@ -42,7 +93,7 @@ export default function Result({ result, officer, onChanged }) {
               <div className="label">Recommended action</div>
               <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 5 }}>{r.decision}</div>
               <div className="mono tiny dim">
-                {result.id} · {TYPE_LABEL[result.docType] || result.docType} · {result.checkpoint} ·
+                {result.id} Â· {TYPE_LABEL[result.docType] || result.docType} Â· {result.checkpoint} Â·
                 {' '}processed in {(result.processingMs / 1000).toFixed(1)}s
               </div>
             </div>
@@ -55,10 +106,10 @@ export default function Result({ result, officer, onChanged }) {
             <Tag kind={real.some((x) => x.severity === 'critical') ? 'crit' : real.length ? 'high' : 'info'}>
               {real.length} finding{real.length === 1 ? '' : 's'}
             </Tag>
-            <Tag kind={result.mrz?.present ? (result.mrz.allChecksPass ? 'info' : 'crit') : 'med'}>
-              MRZ {result.mrz?.present ? (result.mrz.allChecksPass ? 'verified' : 'checksum fail') : 'absent'}
+            <Tag kind={safeMrz.present ? (safeMrz.allChecksPass ? 'info' : 'crit') : 'med'}>
+              MRZ {safeMrz.present ? (safeMrz.allChecksPass ? 'verified' : 'checksum fail') : 'absent'}
             </Tag>
-            <Tag kind={result.ocr.confidence >= 70 ? 'info' : 'med'}>OCR {result.ocr.confidence}%</Tag>
+            <Tag kind={safeOcr.confidence >= 70 ? 'info' : 'med'}>OCR {safeOcr.confidence}%</Tag>
             <Tag kind={faceTag}>
                Face {face.similarity != null ? face.similarity + '%' : (face.verdict || 'not run').replace(/_/g, ' ').toLowerCase()}
             </Tag>
@@ -78,7 +129,7 @@ export default function Result({ result, officer, onChanged }) {
       <div className="split" style={{ marginTop: 14 }}>
         {/* ------------------------------------------------ left */}
         <div>
-          <Panel title="Module 3 · Forensic image inspection" tight
+          <Panel title="Module 3 Â· Forensic image inspection" tight
             right={<Tag kind={r.components.tampering >= 60 ? 'crit' : r.components.tampering >= 35 ? 'med' : 'info'}>
               tamper index {r.components.tampering}</Tag>}>
             <Viewer result={result} />
@@ -111,26 +162,26 @@ export default function Result({ result, officer, onChanged }) {
             )}
             {tab === 'ocr' && (
               <div>
-                <pre className="ocr">{result.ocr.text?.trim() || '(no text recovered)'}</pre>
+                <pre className="ocr">{safeOcr.text.trim() || '(no text recovered)'}</pre>
                 <div className="layerbar">
                   <span className="mono tiny">
-                    engine tesseract-lstm · {result.ocr.words.length} tokens ·
-                    mean confidence {result.ocr.confidence}% · {result.ocr.ms} ms
+                    engine tesseract-lstm Â· {safeOcr.words.length} tokens Â·
+                    mean confidence {safeOcr.confidence}% Â· {safeOcr.ms} ms
                   </span>
                 </div>
               </div>
             )}
             {tab === 'mrz' && (
               <div style={{ padding: 12 }}>
-                {result.mrz?.present ? (
+                {safeMrz.present ? (
                   <>
-                    <div className="label" style={{ marginBottom: 5 }}>{result.mrz.type} machine readable zone</div>
-                    {result.mrz.lines.map((l, i) => <div className="mrzline" key={i}>{l}</div>)}
+                    <div className="label" style={{ marginBottom: 5 }}>{safeMrz.type} machine readable zone</div>
+                    {safeMrz.lines.map((l, i) => <div className="mrzline" key={i}>{l}</div>)}
                     <div className="rule" />
                     <table>
                       <thead><tr><th>Check digit</th><th>Printed</th><th>Recomputed</th><th>Result</th></tr></thead>
                       <tbody>
-                        {result.mrz.checks.map((c, i) => (
+                        {safeMrz.checks.map((c, i) => (
                           <tr key={i}>
                             <td>{c.field}</td>
                             <td className="mono">{c.found}</td>
@@ -160,15 +211,15 @@ export default function Result({ result, officer, onChanged }) {
                     ['ELA dispersion', f.ela?.dispersion],
                     ['ELA hotspots', f.ela?.hotspots?.length],
                     ['Clone pairs', f.copy_move?.pairs?.length ?? 0],
-                    ['Noise σ mean', f.noise?.sigma_mean],
-                    ['Noise σ spread', f.noise?.sigma_std],
+                    ['Noise Ïƒ mean', f.noise?.sigma_mean],
+                    ['Noise Ïƒ spread', f.noise?.sigma_std],
                   ]} />
                   <KV items={[
                     ['Text rows', f.text_geometry?.lines],
                     ['Row anomalies', f.text_geometry?.anomalies?.length ?? 0],
                     ['Seals found', f.stamps?.count ?? 0],
-                    ['Sharpness Δ', f.portrait_splice?.sharpness_delta],
-                    ['Noise Δ', f.portrait_splice?.noise_delta],
+                    ['Sharpness Î”', f.portrait_splice?.sharpness_delta],
+                    ['Noise Î”', f.portrait_splice?.noise_delta],
                   ]} />
                 </div>
               </div>
@@ -178,15 +229,15 @@ export default function Result({ result, officer, onChanged }) {
 
         {/* ------------------------------------------------ right */}
         <div>
-          <Panel title="Module 1 · Extracted data"
-            right={<Tag kind="mrz">{result.ocr.lines} lines</Tag>}>
+          <Panel title="Module 1 Â· Extracted data"
+            right={<Tag kind="mrz">{safeOcr.lines} lines</Tag>}>
             <KV items={[
-              ['Holder name', fields.fullName, srcTag(result.sources.fullName)],
-              ['Document no.', fields.documentNumber, srcTag(result.sources.documentNumber)],
-              ['Nationality', fields.nationality, srcTag(result.sources.nationality)],
-              ['Date of birth', fields.dateOfBirth, srcTag(result.sources.dateOfBirth)],
-              ['Date of expiry', fields.dateOfExpiry || fields.validUntil, srcTag(result.sources.dateOfExpiry)],
-              ['Sex', fields.gender, srcTag(result.sources.gender)],
+              ['Holder name', fields.fullName, srcTag(sources.fullName)],
+              ['Document no.', fields.documentNumber, srcTag(sources.documentNumber)],
+              ['Nationality', fields.nationality, srcTag(sources.nationality)],
+              ['Date of birth', fields.dateOfBirth, srcTag(sources.dateOfBirth)],
+              ['Date of expiry', fields.dateOfExpiry || fields.validUntil, srcTag(sources.dateOfExpiry)],
+              ['Sex', fields.gender, srcTag(sources.gender)],
               ['Age', result.age != null ? result.age + ' yrs' : null],
               ['Issuing state', fields.issuingState || fields.issuingAuthority],
               ['Place of birth', fields.placeOfBirth],
@@ -207,19 +258,19 @@ export default function Result({ result, officer, onChanged }) {
             )}
           </Panel>
 
-          <Panel title="Module 4 · Face verification"
+          <Panel title="Module 4 Â· Face verification"
              right={<Tag kind={faceTag}>{(face.verdict || 'NOT RUN').replace(/_/g, ' ')}</Tag>}>
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
               <div>
                 <div className="label" style={{ marginBottom: 4 }}>Document portrait</div>
-                {result.files.faceCrop
-                  ? <img src={result.files.faceCrop} alt="portrait extracted from document" style={{ width: 108, border: '1px solid var(--line-hard)', display: 'block' }} />
+                {files.faceCrop
+                  ? <img src={files.faceCrop} alt="portrait extracted from document" style={{ width: 108, border: '1px solid var(--line-hard)', display: 'block' }} />
                   : <div style={{ width: 108, height: 108, border: '1px dashed var(--line-hard)', display: 'grid', placeItems: 'center' }} className="faint tiny">none</div>}
               </div>
               <div>
                 <div className="label" style={{ marginBottom: 4 }}>Live capture</div>
-                {result.files.live
-                  ? <img src={result.files.live} alt="live capture of traveller" style={{ width: 108, height: 108, objectFit: 'cover', border: '1px solid var(--line-hard)', display: 'block' }} />
+                {files.live
+                  ? <img src={files.live} alt="live capture of traveller" style={{ width: 108, height: 108, objectFit: 'cover', border: '1px solid var(--line-hard)', display: 'block' }} />
                   : <div style={{ width: 108, height: 108, border: '1px dashed var(--line-hard)', display: 'grid', placeItems: 'center' }} className="faint tiny">not supplied</div>}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -237,7 +288,7 @@ export default function Result({ result, officer, onChanged }) {
                   <p className="hint">
                     {face.document_face_found
                       ? 'Portrait located on the document. Attach a live capture to run 1:1 comparison; otherwise the officer must perform the visual check.'
-                      : 'No portrait could be located in this capture — check framing, glare and laminate reflection.'}
+                      : 'No portrait could be located in this capture â€” check framing, glare and laminate reflection.'}
                   </p>
                 )}
               </div>
@@ -262,7 +313,7 @@ export default function Result({ result, officer, onChanged }) {
           <Panel title="Provenance / metadata">
             <KV items={[
               ['Format', f.metadata?.format],
-              ['Pixel size', f.metadata?.size ? f.metadata.size.join(' × ') : null],
+              ['Pixel size', f.metadata?.size ? f.metadata.size.join(' Ã— ') : null],
               ['EXIF present', f.metadata?.has_exif ? 'yes' : 'no'],
               ['Camera', f.metadata?.camera],
               ['Software', f.metadata?.software],
@@ -274,7 +325,7 @@ export default function Result({ result, officer, onChanged }) {
             {saved ? (
               <div className="notice good">
                 <b>{saved.action}</b> recorded by {saved.officer || 'unassigned'} at{' '}
-                {new Date(saved.ts).toLocaleString()}.{saved.note && <> Note: “{saved.note}”</>}
+                {new Date(saved.ts).toLocaleString()}.{saved.note && <> Note: â€œ{saved.note}â€</>}
               </div>
             ) : (
               <>
