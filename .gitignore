@@ -9,3 +9,9 @@ data/tessdata/
 .env
 .env.*
 !.env.example
+
+# OCR downloaded language data
+*.traineddata
+
+# Local backup files
+*.backup.js

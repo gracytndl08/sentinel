@@ -164,7 +164,9 @@ export function extractFields(text, docType) {
   const sexV = grabAfter(lines, [/\b(SEX|GENDER)\b/], { valueRe: /\b[MFX]\b/ });
   set('gender', sexV && sexV.trim().toUpperCase()[0], 'VIZ');
 
-  const pob = grabAfter(lines, [/\b(PLACE OF BIRTH|BIRTH PLACE)\b/]);
+  const pob = grabAfter(lines, [
+    /\b(PLACE\s+OF\s+BIRTH|BIRTH\s+PLACE|PLACE\s+DE\s+NAISSANCE|LIEU\s+DE\s+NAISSANCE)\b/i,
+  ]);
   set('placeOfBirth', pob, 'VIZ');
   const auth = grabAfter(lines, [/\b(AUTHORITY|ISSUING AUTHORITY|ISSUED BY)\b/]);
   set('issuingAuthority', auth, 'VIZ');
