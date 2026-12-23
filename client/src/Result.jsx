@@ -12,34 +12,36 @@ export default function Result({ result, officer, onChanged }) {
   const [tab, setTab] = useState('findings');
   const [note, setNote] = useState('');
   const [saved, setSaved] = useState(result?.officerDecision || null);
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const [decisionError, setDecisionError] = useState('');
   const rawRisk = result?.risk || {};
 
 const r = {
   ...rawRisk,
-  score: rawRisk.score ?? 0,
+  score: rawRisk.score ?? null,
   band: rawRisk.band ?? 'UNKNOWN',
   decision: rawRisk.decision ?? 'Manual review required',
 
   components: {
-    validation: 0,
-    tampering: 0,
-    face: 0,
-    metadata: 0,
-    quality: 0,
+    validation: null,
+    tampering: null,
+    face: null,
+    metadata: null,
+    quality: null,
     ...(rawRisk.components || {}),
   },
 
   weights: {
-    validation: 0,
-    tampering: 0,
-    face: 0,
-    metadata: 0,
-    quality: 0,
+    validation: null,
+    tampering: null,
+    face: null,
+    metadata: null,
+    quality: null,
     ...(rawRisk.weights || {}),
   },
 
   tamperingBreakdown: Array.isArray(rawRisk.tamperingBreakdown)
-    ? rawRisk.tamperingBreakdown
+    ? rawRisk.tamperingBreakdown.filter((item) => item && typeof item === 'object')
     : [],
 };
   const f = result?.forensics || {};
@@ -49,10 +51,10 @@ const r = {
   const weights = r.weights || {};
   const ocr = result?.ocr || {};
   const safeOcr = {
-  confidence: ocr.confidence ?? 0,
+  confidence: ocr.confidence ?? null,
   text: ocr.text ?? '',
   words: Array.isArray(ocr.words) ? ocr.words : [],
-  lines: ocr.lines ?? 0,
+  lines: ocr.lines ?? null,
   ms: ocr.ms ?? 0,
 };
   const mrz = result?.mrz || {};
@@ -65,40 +67,53 @@ const r = {
 };
   const files = result?.files || {};
   const sources = result?.sources || {};
-  const findings = (Array.isArray(result?.findings) ? result.findings : []).slice().sort(
+  const findings = (Array.isArray(result?.findings) ? result.findings : []).filter((x) => x && typeof x === 'object').slice().sort(
   (a, b) => (SEV_ORDER[a.severity] ?? 99) - (SEV_ORDER[b.severity] ?? 99)
 );
   const real = findings.filter((x) => x.severity !== 'info');
 
   const decide = async (action) => {
-    await api.decide({ id: result.id, action, officer, note });
-    setSaved({ action, officer, note, ts: new Date().toISOString() });
-    onChanged && onChanged();
+    if (!result?.id || decisionBusy) return;
+    setDecisionBusy(true);
+    setDecisionError('');
+    try {
+      await api.decide({ id: result.id, action, officer, note });
+      setSaved({ action, officer, note, ts: new Date().toISOString() });
+      onChanged && onChanged();
+    } catch (error) {
+      setDecisionError(error?.message || 'Could not save the officer disposition. Please retry.');
+    } finally {
+      setDecisionBusy(false);
+    }
   };
 
   const face = f.face || {};
   const faceTag = { MATCH: 'info', REVIEW: 'med', MISMATCH: 'crit' }[face.verdict] || 'low';
+
+  if (!result || typeof result !== 'object') {
+    return <Panel title="Screening result"><div className="empty">Screening result is unavailable. Please retry or open the case again.</div></Panel>;
+  }
 
   return (
     <div>
       {/* ---------------------------------------------------- verdict */}
       <div className="verdict">
         <div className={'score band' + r.band}>
-          <b>{r.score}</b>
+          <b>{r.score == null ? '—' : r.score}</b>
           <span>RISK {r.band}</span>
         </div>
         <div className="detail">
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 240 }}>
-              <div className="label">Recommended action</div>
-              <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 5 }}>{r.decision}</div>
+              <div className="label">Screening indicator · officer decision required</div>
+              <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 5 }}>Officer review required</div>
               <div className="mono tiny dim">
-                {result.id} Â· {TYPE_LABEL[result.docType] || result.docType} Â· {result.checkpoint} Â·
-                {' '}processed in {(result.processingMs / 1000).toFixed(1)}s
+                {result.id || 'case reference unavailable'} Â· {TYPE_LABEL[result.docType] || result.docType || 'document type unavailable'} Â· {result.checkpoint || 'checkpoint unavailable'} Â·
+                {' '}processed in {Number.isFinite(Number(result.processingMs)) ? (Number(result.processingMs) / 1000).toFixed(1) : 'n/a'}s
               </div>
             </div>
             <div style={{ color: r.band === 'CLEAR' ? '#14532d' : r.band === 'HIGH' ? '#7f1d1d' : '#9a6b00' }}>
-              <span className="stamp">{r.band === 'CLEAR' ? 'CLEARED' : r.band === 'HIGH' ? 'DETAIN / REFER' : 'INSPECT'}</span>
+              <span className="stamp">OFFICER REVIEW</span>
             </div>
           </div>
           <div className="rule" />
@@ -109,16 +124,16 @@ const r = {
             <Tag kind={safeMrz.present ? (safeMrz.allChecksPass ? 'info' : 'crit') : 'med'}>
               MRZ {safeMrz.present ? (safeMrz.allChecksPass ? 'verified' : 'checksum fail') : 'absent'}
             </Tag>
-            <Tag kind={safeOcr.confidence >= 70 ? 'info' : 'med'}>OCR {safeOcr.confidence}%</Tag>
+            <Tag kind={safeOcr.confidence != null && safeOcr.confidence >= 70 ? 'info' : 'med'}>OCR {safeOcr.confidence == null ? 'not available' : `${safeOcr.confidence}%`}</Tag>
             <Tag kind={faceTag}>
              Face {face.similarity != null ? face.similarity + '%' : (face.verdict ?? 'not available').replace(/_/g, ' ').toLowerCase()}
             </Tag>
-            {result.watchlistHits?.length > 0 && <Tag kind="crit">{result.watchlistHits.length} database hit</Tag>}
+            {Array.isArray(result.watchlistHits) && result.watchlistHits.length > 0 && <Tag kind="crit">{result.watchlistHits.length} database hit</Tag>}
           </div>
         </div>
       </div>
 
-      {result.multipleIdentityAlert && (
+      {Array.isArray(result.multipleIdentityAlert) && result.multipleIdentityAlert.length > 0 && (
         <div className="notice" style={{ marginTop: 12 }}>
           <b>Multiple-identity indicator.</b> Document number {fields.documentNumber} has been presented
           under {result.multipleIdentityAlert.length} different names at this network of checkpoints:{' '}
@@ -148,6 +163,7 @@ const r = {
             </div>
             {tab === 'findings' && (
               <div className="maxh">
+                {!findings.length && <div className="empty">No findings were returned. This does not establish that the document is authentic.</div>}
                 {findings.map((x, i) => (
                   <div className="finding" key={i}>
                     <div className={'bar sev-' + x.severity} />
@@ -210,14 +226,14 @@ const r = {
                   <KV items={[
                     ['ELA dispersion', f.ela?.dispersion],
                     ['ELA hotspots', f.ela?.hotspots?.length],
-                    ['Clone pairs', f.copy_move?.pairs?.length ?? 0],
+                    ['Clone pairs', f.copy_move?.pairs?.length ?? null],
                     ['Noise Ïƒ mean', f.noise?.sigma_mean],
                     ['Noise Ïƒ spread', f.noise?.sigma_std],
                   ]} />
                   <KV items={[
                     ['Text rows', f.text_geometry?.lines],
-                    ['Row anomalies', f.text_geometry?.anomalies?.length ?? 0],
-                    ['Seals found', f.stamps?.count ?? 0],
+                    ['Row anomalies', f.text_geometry?.anomalies?.length ?? null],
+                    ['Seals found', f.stamps?.count ?? null],
                     ['Sharpness Î”', f.portrait_splice?.sharpness_delta],
                     ['Noise Î”', f.portrait_splice?.noise_delta],
                   ]} />
@@ -260,17 +276,20 @@ const r = {
 
           <Panel title="Module 4 - Face verification"
             right={<Tag kind={faceTag}>{(face.verdict ?? 'NOT RUN').replace(/_/g, ' ')}</Tag>}>
+            {face.verdict === 'MISMATCH' && <div className="notice" role="status" style={{ marginBottom: 10, borderLeft: '5px solid #7f1d1d', background: '#fff1ef' }}>
+              <b>Manual portrait comparison required.</b> The comparison tool flagged a possible difference. Compare both images yourself; this is an informational cue and does not determine identity or disposition.
+            </div>}
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
               <div>
                 <div className="label" style={{ marginBottom: 4 }}>Document portrait</div>
                 {files.faceCrop
-                  ? <img src={files.faceCrop} alt="portrait extracted from document" style={{ width: 108, border: '1px solid var(--line-hard)', display: 'block' }} />
+                  ? <img src={files.faceCrop} alt="portrait extracted from document" style={{ width: 108, border: face.verdict === 'MISMATCH' ? '3px solid #9b1c1c' : '1px solid var(--line-hard)', display: 'block' }} />
                   : <div style={{ width: 108, height: 108, border: '1px dashed var(--line-hard)', display: 'grid', placeItems: 'center' }} className="faint tiny">none</div>}
               </div>
               <div>
                 <div className="label" style={{ marginBottom: 4 }}>Live capture</div>
                 {files.live
-                  ? <img src={files.live} alt="live capture of traveller" style={{ width: 108, height: 108, objectFit: 'cover', border: '1px solid var(--line-hard)', display: 'block' }} />
+                  ? <img src={files.live} alt="live capture of traveller" style={{ width: 108, height: 108, objectFit: 'cover', border: face.verdict === 'MISMATCH' ? '3px solid #9b1c1c' : '1px solid var(--line-hard)', display: 'block' }} />
                   : <div style={{ width: 108, height: 108, border: '1px dashed var(--line-hard)', display: 'grid', placeItems: 'center' }} className="faint tiny">not supplied</div>}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -284,11 +303,15 @@ const r = {
                       ['Faces on doc', face.faces_in_document],
                     ]} />
                   </>
+                ) : f.error || !result.forensics ? (
+                  <p className="notice" role="status">Face comparison is unavailable because forensic analysis did not return a usable result. Please compare the images manually.</p>
                 ) : (
                   <p className="hint">
                     {face.document_face_found
                       ? 'Portrait located on the document. Attach a live capture to run 1:1 comparison; otherwise the officer must perform the visual check.'
-                      : 'No portrait could be located in this capture â€” check framing, glare and laminate reflection.'}
+                      : files.live
+                        ? 'No document portrait was detected. Check framing, glare and laminate reflection, then review manually.'
+                        : 'No live capture was supplied. Face comparison is unavailable; review the document portrait manually.'}
                   </p>
                 )}
               </div>
@@ -333,16 +356,17 @@ const r = {
               </div>
             ) : (
               <>
+                {decisionError && <div className="notice" role="alert" style={{ marginBottom: 10 }}>{decisionError}</div>}
                 <div className="field">
                   <label className="label">Officer note (entered into the case file)</label>
                   <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)}
                     placeholder="e.g. laminate lifted at lower right corner, UV check performed" />
                 </div>
                 <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
-                  <button className="btn ok" onClick={() => decide('ADMITTED')}>Admit</button>
-                  <button className="btn" onClick={() => decide('SECONDARY INSPECTION')}>Refer to secondary</button>
-                  <button className="btn danger" onClick={() => decide('REFUSED')}>Refuse entry</button>
-                  <button className="btn ghost" onClick={() => decide('DOCUMENT SEIZED')}>Seize document</button>
+                  <button className="btn ok" disabled={decisionBusy} onClick={() => decide('ADMITTED')}>{decisionBusy ? 'Saving…' : 'Admit'}</button>
+                  <button className="btn" disabled={decisionBusy} onClick={() => decide('SECONDARY INSPECTION')}>Refer to secondary</button>
+                  <button className="btn danger" disabled={decisionBusy} onClick={() => decide('REFUSED')}>Refuse entry</button>
+                  <button className="btn ghost" disabled={decisionBusy} onClick={() => decide('DOCUMENT SEIZED')}>Seize document</button>
                 </div>
               </>
             )}
@@ -353,7 +377,7 @@ const r = {
   );
 }
 
-const pc = (w) => Math.round(w * 100) + '%';
+const pc = (w) => w == null || Number.isNaN(Number(w)) ? 'n/a' : Math.round(w * 100) + '%';
 function srcTag(s) {
   if (!s) return null;
   return <span className="tag mrz" style={{ marginLeft: 7, fontSize: 9 }}>{s}</span>;
