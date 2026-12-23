@@ -21,9 +21,24 @@ import cv2
 from PIL import Image, ExifTags
 
 CASCADE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cascades")
-FACE_CASCADE = cv2.CascadeClassifier(os.path.join(CASCADE_DIR, "haarcascade_frontalface_default.xml"))
-FACE_ALT = cv2.CascadeClassifier(os.path.join(CASCADE_DIR, "haarcascade_frontalface_alt2.xml"))
-EYE_CASCADE = cv2.CascadeClassifier(os.path.join(CASCADE_DIR, "haarcascade_eye.xml"))
+
+
+def load_face_cascade(filename):
+    """Load legacy Haar cascades when the installed OpenCV exposes them.
+
+    OpenCV 5's main Python wheel no longer exposes CascadeClassifier. Keep the
+    worker usable there so the layout detector and metadata analysis still run.
+    OpenCV 4 continues to use the bundled Haar models.
+    """
+    classifier_type = getattr(cv2, "CascadeClassifier", None)
+    if classifier_type is None:
+        return None
+    classifier = classifier_type(os.path.join(CASCADE_DIR, filename))
+    return None if classifier.empty() else classifier
+
+
+FACE_CASCADE = load_face_cascade("haarcascade_frontalface_default.xml")
+FACE_ALT = load_face_cascade("haarcascade_frontalface_alt2.xml")
 
 
 def _json_default(o):
@@ -149,10 +164,12 @@ def noise_map(gray):
 
 # --------------------------------------------------------- face utils
 def detect_faces(bgr):
+    if FACE_CASCADE is None and FACE_ALT is None:
+        return []
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     gray = cv2.equalizeHist(gray)
-    faces = FACE_CASCADE.detectMultiScale(gray, 1.08, 5, minSize=(48, 48))
-    if len(faces) == 0:
+    faces = FACE_CASCADE.detectMultiScale(gray, 1.08, 5, minSize=(48, 48)) if FACE_CASCADE else []
+    if len(faces) == 0 and FACE_ALT is not None:
         faces = FACE_ALT.detectMultiScale(gray, 1.06, 4, minSize=(40, 40))
     return [tuple(int(v) for v in f) for f in faces]
 

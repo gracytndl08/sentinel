@@ -44,10 +44,11 @@ export function computeRisk({ findings, forensics, ocrConfidence, faceResult, do
   else if (faceResult?.verdict === 'MISMATCH') face = Math.min(100, 100 - faceResult.similarity * 0.6);
   else if (faceResult?.verdict === 'NO_FACE_IN_LIVE_CAPTURE') face = 45;
   else if (faceResult && !faceResult.document_face_found) face = 55;
-  else face = 22; // no live capture supplied — neutral-ish, officer must do visual check
+  else if (t.error) face = 65; // failed analysis is an unresolved identity check
+  else face = 22; // no live capture supplied — officer must do visual check
   if (faceResult?.faces_in_document > 1) face = Math.min(100, face + 18);
 
-  const metadata = t.metadata?.score || 0;
+  const metadata = t.error ? 35 : (t.metadata?.score || 0);
   const quality = Math.max(0, 100 - (ocrConfidence ?? 60) * 1.05);
 
   const components = { validation, tampering, face, metadata, quality };
@@ -61,6 +62,7 @@ export function computeRisk({ findings, forensics, ocrConfidence, faceResult, do
   if (findings.some((f) => f.code === 'WATCHLIST' && f.severity === 'critical')) score = Math.max(score, 92);
   if (findings.some((f) => f.code === 'PHOTO_SWAP' && f.severity === 'critical')) score = Math.max(score, 80);
   if (faceResult?.verdict === 'MISMATCH') score = Math.max(score, 80);
+  if (t.error) score = Math.max(score, 45); // incomplete forensics always requires manual review
 
   score = Math.round(Math.max(0, Math.min(100, score)));
   const band = score >= 75 ? 'HIGH' : score >= 45 ? 'MEDIUM' : score >= 20 ? 'LOW' : 'CLEAR';
@@ -85,6 +87,11 @@ export function tamperingFindings(t) {
     out.push({ severity, code, title, detail, module: 'Tampering', weight: 0 });
 
   if (!t) return out;
+  if (t.error) {
+    add('high', 'FORENSICS_UNAVAILABLE', 'Forensic analysis could not complete',
+      'Face verification, tampering checks and metadata provenance are incomplete. Review the document and live capture manually, then rerun screening when the analysis engine is available.');
+    return out;
+  }
   if ((t.ela?.score || 0) > 55)
     add('high', 'ELA', 'Error level analysis shows localised recompression',
       `Residual dispersion ratio ${t.ela.dispersion} with ${t.ela.hotspots.length} high-energy blocks. Regions that were pasted or re-rendered compress differently from the surrounding scan.`);

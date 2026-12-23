@@ -311,14 +311,18 @@ const r = {
           </Panel>
 
           <Panel title="Provenance / metadata">
-            <KV items={[
-              ['Format', f.metadata?.format],
-              ['Pixel size', f.metadata?.size ? f.metadata.size.join(' Ã— ') : null],
-              ['EXIF present', f.metadata?.has_exif ? 'yes' : 'no'],
-              ['Camera', f.metadata?.camera],
-              ['Software', f.metadata?.software],
-              ['Captured', f.metadata?.datetime],
-            ]} />
+            {f.error ? (
+              <p className="notice" role="status">Metadata could not be read because forensic analysis did not complete. Rerun screening after the analysis engine is available.</p>
+            ) : (
+              <KV items={[
+                ['Format', f.metadata?.format],
+                ['Pixel size', f.metadata?.size ? f.metadata.size.join(' Ã— ') : null],
+                ['EXIF present', f.metadata?.has_exif == null ? null : (f.metadata.has_exif ? 'yes' : 'no')],
+                ['Camera', f.metadata?.camera],
+                ['Software', f.metadata?.software],
+                ['Captured', f.metadata?.datetime],
+              ]} />
+            )}
           </Panel>
 
           <Panel title="Officer disposition">
