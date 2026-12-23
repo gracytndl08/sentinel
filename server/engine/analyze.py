@@ -164,12 +164,12 @@ def noise_map(gray):
 
 # --------------------------------------------------------- face utils
 def detect_faces(bgr):
-    if FACE_CASCADE is None:
+    if FACE_CASCADE is None and FACE_ALT is None:
         return []
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     gray = cv2.equalizeHist(gray)
-    faces = FACE_CASCADE.detectMultiScale(gray, 1.08, 5, minSize=(48, 48))
-    if len(faces) == 0:
+    faces = FACE_CASCADE.detectMultiScale(gray, 1.08, 5, minSize=(48, 48)) if FACE_CASCADE else []
+    if len(faces) == 0 and FACE_ALT is not None:
         faces = FACE_ALT.detectMultiScale(gray, 1.06, 4, minSize=(40, 40))
     return [tuple(int(v) for v in f) for f in faces]
 

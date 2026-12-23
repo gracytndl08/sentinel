@@ -3,11 +3,11 @@
 // signals escalate but a single low-confidence signal never dominates.
 
 const W = {
-  validation: 0.38,
-  tampering: 0.38,
-  face: 0,
-  metadata: 0.13,
-  quality: 0.11,
+  validation: 0.30,
+  tampering: 0.30,
+  face: 0.22,
+  metadata: 0.10,
+  quality: 0.08,
 };
 
 export function computeRisk({ findings, forensics, ocrConfidence, faceResult, docType }) {
@@ -37,11 +37,18 @@ export function computeRisk({ findings, forensics, ocrConfidence, faceResult, do
   const tamperingMax = Math.max(...parts.map((p) => p.v));
   const tampering = Math.min(100, 0.25 * tamperingMean + 0.75 * tamperingMax);
 
-  // Biometric comparison remains visible as an officer aid but never changes a
-  // score, band, or recommended disposition.
-  const face = 0;
+  // --- face component
+  let face = 20;
+  if (faceResult?.verdict === 'MATCH') face = Math.max(0, 40 - (faceResult.similarity - 62) * 1.1);
+  else if (faceResult?.verdict === 'REVIEW') face = 55;
+  else if (faceResult?.verdict === 'MISMATCH') face = Math.min(100, 100 - faceResult.similarity * 0.6);
+  else if (faceResult?.verdict === 'NO_FACE_IN_LIVE_CAPTURE') face = 45;
+  else if (faceResult && !faceResult.document_face_found) face = 55;
+  else if (t.error) face = 65; // failed analysis is an unresolved identity check
+  else face = 22; // no live capture supplied — officer must do visual check
+  if (faceResult?.faces_in_document > 1) face = Math.min(100, face + 18);
 
-  const metadata = t.metadata?.score || 0;
+  const metadata = t.error ? 35 : (t.metadata?.score || 0);
   const quality = Math.max(0, 100 - (ocrConfidence ?? 60) * 1.05);
 
   const components = { validation, tampering, face, metadata, quality };
@@ -56,6 +63,7 @@ export function computeRisk({ findings, forensics, ocrConfidence, faceResult, do
   if (findings.some((f) => f.code === 'PHOTO_SWAP' && f.severity === 'critical')) score = Math.max(score, 80);
   // An unavailable forensic check is incomplete evidence, never a clean result.
   if (findings.some((f) => f.code === 'FORENSICS_UNAVAILABLE')) score = Math.max(score, 45);
+  if (faceResult?.verdict === 'MISMATCH') score = Math.max(score, 80);
 
   score = Math.round(Math.max(0, Math.min(100, score)));
   const band = score >= 75 ? 'HIGH' : score >= 45 ? 'MEDIUM' : score >= 20 ? 'LOW' : 'CLEAR';
