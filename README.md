@@ -1,28 +1,15 @@
 # SENTINEL — AI Border Document Screening
 
 A full-stack screening console for border checkpoints. It reads identity and travel
-documents, validates them against ICAO standards and local reference data, and runs image
-forensics. It presents an explainable screening indicator for qualified human review; it
-does not make admission, refusal, clearance, or referral decisions.
+documents, validates them against ICAO standards and reference databases, runs image
+forensics to detect tampering, compares the document portrait against a live capture,
+and produces an explainable risk score with a recommended disposition.
 
 Everything runs locally — no image or biometric leaves the machine.
 
 ---
 
 ## Running it
-
-### Requirements and first-time setup
-
-- Node.js 20.19+ (or 22.12+) and npm, as required by Vite 8.
-- Python 3 with `opencv-python`, `numpy`, `scikit-image` and Pillow on `PATH`.
-- The first server start creates an administrator only when the user table is empty.
-  Copy `.env.example` to `.env`, choose a 3–32 character username and a unique password
-  of 12–128 characters, then start the server. No default credentials are created.
-  Keep `.env` private. If users already exist, bootstrap does not change them.
-
-Screening data and uploads are stored locally. This application does **not** encrypt
-them at rest, configure automatic retention/deletion, or make audit rows tamper-evident.
-Protect the host and backups. Use generated specimens only for demonstrations and tests.
 
 ```bash
 npm install
@@ -41,13 +28,21 @@ available on `PATH` — the forensic worker is invoked as a subprocess.
 
 ### Try it immediately
 
-`samples/` contains generated, watermarked specimen documents only. They are useful for
-walking through the UI, not for validating accuracy. Review OCR fields and findings manually;
-face comparison has no effect on scores or recommended dispositions.
+`samples/` contains generated specimen documents (clearly watermarked SPECIMEN,
+not reproductions of real documents):
 
-Regenerate samples with `python3 samples/make_samples.py`.
+| File | What it demonstrates | Result |
+|---|---|---|
+| `passport_clean.jpg` + `live_match.jpg` | authentic document, correct traveller | **20 LOW** — proceed |
+| `passport_clean.jpg` + `live_impostor.jpg` | authentic document, wrong traveller | **80 HIGH** — face mismatch |
+| `passport_tampered.jpg` | photo swap + date-of-birth overprint | **84 HIGH** — both forgeries flagged |
+| `passport_stolen.jpg` | booklet on the stolen-document register | **92 HIGH** — SLTD hit |
+| `visa_specimen.jpg` | visa endorsement parsing | **22 LOW** — all fields read |
+
+Regenerate them with `python3 samples/make_samples.py`.
 
 ---
+
 ## The four modules
 
 ### Module 1 — OCR extraction
@@ -122,24 +117,22 @@ against all cross-subject pairs. Genuine pairs blend to 0.966–0.991, impostors
 
 ## Risk scoring
 
-Weighted composite — validation 38%, tampering 38%, metadata 13%, quality 11%.
-Face comparison has zero score weight. The band is an indicator only; the application
-always requires an officer to record the consequential disposition.
+Weighted composite — validation 30%, tampering 30%, face 22%, metadata 10%, quality 8%.
 
 Within the tampering component the strongest single signal dominates (75/25 against the
 weighted mean), because forgery is *local*: a competent photo swap leaves five of six
 signals clean and one screaming, and averaging would bury it.
 
-Critical findings, confirmed database hits, expired documents and
+Critical findings, confirmed database hits, expired documents, face mismatches and
 confirmed photo swaps apply a score **floor**, so a single decisive indicator can never
 be averaged away by otherwise-clean signals.
 
-| Band | Score | Interpretation |
+| Band | Score | Action |
 |---|---|---|
-| CLEAR | 0–19 | Lower indicator; officer review still required |
-| LOW | 20–44 | Elevated indicator for officer review |
-| MEDIUM | 45–74 | Manual review indicator |
-| HIGH | 75–100 | Higher indicator; officer assesses next steps |
+| CLEAR | 0–19 | Clear for processing |
+| LOW | 20–44 | Proceed with spot check |
+| MEDIUM | 45–74 | Manual officer review |
+| HIGH | 75–100 | Refer to secondary inspection |
 
 ---
 
@@ -174,58 +167,7 @@ Stated plainly, because a screening tool that overstates itself is dangerous:
 - Detection thresholds were calibrated on generated specimens and a small portrait
   set. Deployment against a real document corpus would require recalibration.
 
-The score is a screening aid, not an identity decision. Face comparison is displayed for
-officer context and excluded from scoring. A qualified officer independently reviews
-the evidence and makes every consequential disposition. Unavailable checks remain
-incomplete and require manual review.
-
-## Development and verification
-
-```powershell
-Copy-Item .env.example .env  # first run only; edit the local file without sharing it
-npm install
-npm run server
-npm run client
-npm test
-npm run build -- --outDir node_modules/.cache/sentinel-build
-```
-
-The test suite uses an in-memory SQLite database for auth cases, synthetic text for
-extraction cases, and an in-memory generated image for the Tesseract OCR regression. It
-also runs the Python forensic worker against a generated specimen with artifact writing
-disabled. It does not open `data/sentinel.db` or create test image files.
-
-## API overview
-
-- `GET /api/health` is public. `POST /api/auth/login`, `GET /api/auth/me`, and
-  `POST /api/auth/logout` manage sessions.
-- Authenticated officers can submit screenings, read screening history and details,
-  read statistics and the watchlist, and record officer decisions.
-- Admin-only operations add/remove watchlist entries, delete screening rows, and read
-  audit records. Uploaded images are served only to authenticated sessions.
-- Mutating authenticated requests require the session CSRF token in `X-CSRF-Token`.
-
-## Security and known limitations
-
-Passwords use scrypt hashes and random salts. Session cookies are HttpOnly and SameSite
-Strict, and Secure in production mode. Session tokens are stored hashed and expire after
-eight hours. Failed logins are rate limited per normalized username and source IP using
-SQLite so the counter survives a process restart; users behind the same NAT do not share
-one combined account bucket. There is no two-factor authentication, password recovery,
-encrypted-at-rest storage, tamper-evident audit log, or automatic data retention. The
-login throttle can still be distributed across source IPs, so it is not a replacement for
-deployment-level abuse controls.
-
-Uploads accept JPEG, PNG and WebP, with file-size and decoded-pixel limits. Real-world
-forensic accuracy, genuine-document performance, and suitability for consequential
-screening have not been established. Checks can be incomplete; qualified human review is
-required. Face comparison does not affect the score or recommended disposition.
-
-## Git workflow
-
-Work on a feature branch, inspect `git status` and `git diff` before committing, and keep
-`.env`, SQLite files, uploads, and generated build output out of commits. Do not force-push
-or merge a feature branch into `main` without explicit approval.
+The score is decision support. An officer confirms every disposition.
 
 ---
 

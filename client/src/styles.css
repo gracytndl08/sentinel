@@ -36,9 +36,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ------------------------------------------------------------- shell */
 .shell { display: grid; grid-template-columns: 212px 1fr; min-height: 100vh; }
-.login-shell {
-  grid-template-columns: 1fr;
-}
 
 .rail {
   background: var(--ink);
@@ -278,24 +275,175 @@ pre.ocr {
 .notice { border-left: 3px solid var(--accent); background: #fdf3ed; padding: 9px 11px; font-size: 12px; }
 .notice.warn { border-color: var(--amber); background: #fdf8e8; }
 .notice.good { border-color: var(--accent-2); background: #eef7f0; }
-.portrait-review-notice {
-  border: 2px solid #8f1d16;
-  border-left-width: 8px;
-  background: #fff0ee;
-  color: #57140f;
-  font-size: 14px;
-  line-height: 1.55;
-  padding: 12px 14px;
-}
-.portrait-review-title {
-  display: block;
-  color: #8f1d16;
-  font-weight: 800;
-  letter-spacing: .07em;
-  margin-bottom: 3px;
-}
-.portrait-review-image { outline: 4px solid #a5261e; outline-offset: 2px; }
-.login-shell input {
-  width: 100%;
+
+/* ================= SENTINEL LOGIN PAGE ================= */
+
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: #111923;
+  padding: 20px;
   box-sizing: border-box;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 430px;
+  padding: 42px;
+  background: #f4f2eb;
+  border: 1px solid #d4d1c8;
+  border-radius: 8px;
+  box-shadow: 0 20px 60px rgba(0,0,0,.3);
+  box-sizing: border-box;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin-bottom: 45px;
+}
+
+.login-logo {
+  width: 46px;
+  height: 46px;
+  background: #172332;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 23px;
+  font-weight: bold;
+  border-radius: 5px;
+}
+
+.login-brand h1 {
+  font-family: monospace;
+  font-size: 19px;
+  letter-spacing: 4px;
+  margin: 0;
+  color: #172332;
+}
+
+.login-brand p {
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  color: #747c83;
+  margin: 5px 0 0;
+}
+
+.login-label {
+  color: #3478c8;
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 2px;
+}
+
+.login-heading h2 {
+  font-size: 30px;
+  margin: 12px 0 5px;
+  color: #172332;
+}
+
+.login-heading p {
+  color: #737b82;
+  font-size: 13px;
+  margin-bottom: 30px;
+}
+
+.login-card form label {
+  display: block;
+  margin: 18px 0 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #283747;
+}
+
+.login-card form input {
+  width: 100%;
+  padding: 13px;
+  border: 1px solid #c9c9c2;
+  background: #fff;
+  box-sizing: border-box;
+  outline: none;
+  border-radius: 4px;
+  color: #172332;
+}
+
+.login-card form input:focus {
+  border-color: #3478c8;
+  box-shadow: 0 0 0 2px rgba(52,120,200,.12);
+}
+
+.password-wrapper {
+  position: relative;
+}
+
+.password-wrapper input {
+  padding-right: 65px !important;
+}
+
+.show-password {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: #3478c8;
+  font-size: 10px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.login-button {
+  width: 100%;
+  margin-top: 27px;
+  padding: 15px;
+  background: #1c3550;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 1.5px;
+  cursor: pointer;
+}
+
+.login-button:hover {
+  background: #28547f;
+}
+
+.login-button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.login-error {
+  color: #b42335;
+  background: #fce8e8;
+  border: 1px solid #edc4c4;
+  padding: 10px;
+  margin-top: 15px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.login-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 35px;
+  padding-top: 18px;
+  border-top: 1px solid #d8d6ce;
+  font-family: monospace;
+  font-size: 9px;
+  color: #777e83;
+}
+
+@media (max-width: 480px) {
+  .login-card {
+    padding: 25px;
+  }
 }

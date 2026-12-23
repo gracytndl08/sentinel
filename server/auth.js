@@ -1,196 +1,93 @@
 
-import crypto from 'node:crypto';
-import { promisify } from 'node:util';
+import crypto from 'crypto';
+import { promisify } from 'util';
 import { db } from './db.js';
 
 const scrypt = promisify(crypto.scrypt);
 
 const SESSION_DURATION = 8 * 60 * 60 * 1000; // 8 hours
-const PASSWORD_MIN_LENGTH = 12;
-const PASSWORD_MAX_LENGTH = 128;
 
-function hashToken(token) {
-  return crypto.createHash('sha256').update(token).digest('hex');
-}
-
-export async function createUser(username, password, role = 'officer') {
-  if (typeof username !== 'string' ||
-      !/^[a-zA-Z0-9._-]{3,32}$/.test(username.trim())) {
-    throw new Error('Username must be 3-32 characters using letters, numbers, dots, underscores or hyphens.');
-  }
-
-  if (typeof password !== 'string' ||
-      password.length < PASSWORD_MIN_LENGTH ||
-      password.length > PASSWORD_MAX_LENGTH) {
-    throw new Error('Password must be between 12 and 128 characters.');
-  }
-
-  if (!['admin', 'officer'].includes(role)) {
-    throw new Error('Invalid user role.');
-  }
-
+export async function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
-  const passwordHash = await scrypt(password, salt, 64);
+  const key = await scrypt(password, salt, 64);
 
-  const result = db.prepare(`
-    INSERT INTO users (username, password_hash, password_salt, role)
-    VALUES (?, ?, ?, ?)
-  `).run(
-    username.trim(),
-    passwordHash.toString('hex'),
-    salt,
-    role
-  );
-
-  return {
-    id: Number(result.lastInsertRowid),
-    username: username.trim(),
-    role
-  };
+  return `${salt}:${key.toString('hex')}`;
 }
 
-export async function verifyCredentials(username, password) {
-  if (typeof username !== 'string' ||
-      typeof password !== 'string' ||
-      password.length > PASSWORD_MAX_LENGTH) {
-    return null;
-  }
+export async function verifyPassword(password, storedHash) {
+  const [salt, keyHex] = storedHash.split(':');
 
-  const user = db.prepare(`
-    SELECT id, username, password_hash, password_salt, role, disabled
-    FROM users
-    WHERE username = ? COLLATE NOCASE
-  `).get(username.trim());
+  if (!salt || !keyHex) return false;
 
-  if (!user || user.disabled) return null;
+  const storedKey = Buffer.from(keyHex, 'hex');
+  const suppliedKey = await scrypt(password, salt, 64);
 
-  const suppliedHash = await scrypt(password, user.password_salt, 64);
-  const storedHash = Buffer.from(user.password_hash, 'hex');
-
-  if (storedHash.length !== suppliedHash.length ||
-      !crypto.timingSafeEqual(storedHash, suppliedHash)) {
-    return null;
-  }
-
-  return {
-    id: user.id,
-    username: user.username,
-    role: user.role
-  };
+  return storedKey.length === suppliedKey.length &&
+    crypto.timingSafeEqual(storedKey, suppliedKey);
 }
 
-export function createSession(userId) {
-  const token = crypto.randomBytes(32).toString('base64url');
-  const csrfToken = crypto.randomBytes(32).toString('base64url');
-  const expiresAt = Date.now() + SESSION_DURATION;
+export function createSession(officerId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+  const now = Date.now();
+  const expiresAt = new Date(now + SESSION_DURATION).toISOString();
 
   db.prepare(`
-    INSERT INTO sessions (token_hash, user_id, csrf_token, expires_at)
+    INSERT INTO sessions (officer_id, token_hash, expires_at, created_at)
     VALUES (?, ?, ?, ?)
-  `).run(hashToken(token), userId, csrfToken, expiresAt);
+  `).run(officerId, tokenHash, expiresAt, new Date(now).toISOString());
 
-  return { token, csrfToken, expiresAt };
+  return { token, expiresAt };
 }
 
 export function getSession(token) {
-  if (typeof token !== 'string' || token.length > 200) {
-    return null;
-  }
+  if (!token || typeof token !== 'string') return null;
+
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
   const session = db.prepare(`
-    SELECT
-      sessions.token_hash,
-      sessions.csrf_token,
-      sessions.expires_at,
-      users.id,
-      users.username,
-      users.role,
-      users.disabled
+    SELECT officers.id, officers.name, officers.email, officers.role
     FROM sessions
-    JOIN users ON users.id = sessions.user_id
+    JOIN officers ON officers.id = sessions.officer_id
     WHERE sessions.token_hash = ?
-  `).get(hashToken(token));
+      AND sessions.expires_at > ?
+      AND officers.active = 1
+  `).get(tokenHash, new Date().toISOString());
 
-  if (!session) return null;
-
-  if (session.expires_at <= Date.now() || session.disabled) {
-    db.prepare('DELETE FROM sessions WHERE token_hash = ?')
-      .run(hashToken(token));
-    return null;
-  }
-
-  return {
-    user: {
-      id: session.id,
-      username: session.username,
-      role: session.role
-    },
-    csrfToken: session.csrf_token,
-    expiresAt: session.expires_at
-  };
+  return session || null;
 }
 
-export function revokeSession(token) {
-  if (typeof token !== 'string' || token.length > 200) return;
+export function deleteSession(token) {
+  if (!token || typeof token !== 'string') return;
+
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
   db.prepare('DELETE FROM sessions WHERE token_hash = ?')
-    .run(hashToken(token));
+    .run(tokenHash);
 }
 
-export function cleanupExpiredSessions() {
-  const now = Date.now();
-  const sessions = db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now).changes;
-  db.prepare('DELETE FROM login_attempts WHERE reset_at <= ?').run(now);
-  return sessions;
-}
 
-const LOGIN_WINDOW = 15 * 60 * 1000;
-const LOGIN_LIMIT = 5;
-function loginKey(username, ip) {
-  return crypto.createHash('sha256')
-    .update(`${String(username || '').trim().toLowerCase()}\0${String(ip || 'unknown')}`)
-    .digest('hex');
-}
+export function requireAuth(req, res, next) {
+  const cookies = req.headers.cookie || '';
 
-export function recordLoginAttempt(username, ip) {
-  const key = loginKey(username, ip);
-  const now = Date.now();
-  db.prepare(`INSERT INTO login_attempts (attempt_key, count, reset_at) VALUES (?, 1, ?)
-    ON CONFLICT(attempt_key) DO UPDATE SET
-      count = CASE WHEN reset_at <= ? THEN 1 ELSE count + 1 END,
-      reset_at = CASE WHEN reset_at <= ? THEN excluded.reset_at ELSE reset_at END`)
-    .run(key, now + LOGIN_WINDOW, now, now);
-  const row = db.prepare('SELECT count, reset_at FROM login_attempts WHERE attempt_key = ?').get(key);
-  return { allowed: row.count <= LOGIN_LIMIT, remaining: Math.max(0, LOGIN_LIMIT - row.count), resetAt: row.reset_at };
-}
+  const sessionCookie = cookies
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith('sentinel_session='));
 
-export function clearLoginThrottle(username, ip) {
-  db.prepare('DELETE FROM login_attempts WHERE attempt_key = ?').run(loginKey(username, ip));
-}
+  const token = sessionCookie
+    ? decodeURIComponent(sessionCookie.slice('sentinel_session='.length))
+    : null;
 
-export async function bootstrapAdminFromEnv() {
-  const existingUsers = db.prepare(
-    'SELECT COUNT(*) AS count FROM users'
-  ).get().count;
+  const officer = getSession(token);
 
-  if (existingUsers > 0) {
-    return { created: false, reason: 'Users already exist.' };
+  if (!officer) {
+    return res.status(401).json({
+      error: 'Authentication required. Please sign in.'
+    });
   }
 
-  const username = process.env.SENTINEL_ADMIN_USER;
-  const password = process.env.SENTINEL_ADMIN_PASSWORD;
-
-  if (!username || !password) {
-    return {
-      created: false,
-      reason: 'Admin setup credentials were not provided.'
-    };
-  }
-
-  const admin = await createUser(username, password, 'admin');
-
-  return {
-    created: true,
-    username: admin.username
-  };
+  req.officer = officer;
+  next();
 }

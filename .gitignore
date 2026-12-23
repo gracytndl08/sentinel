@@ -6,12 +6,14 @@ data/*.db
 data/*.db-*
 data/tessdata/
 
+# Local secrets
 .env
 .env.*
 !.env.example
 
-# OCR downloaded language data
-*.traineddata
+# Local backups and accidental nested project
+client/src/Result.jsx.broken-backup
+sentinel-havra/
 
-# Local backup files
-*.backup.js
+# Local officer account setup utility
+server/create-officer.js

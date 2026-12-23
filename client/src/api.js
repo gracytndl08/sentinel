@@ -1,67 +1,84 @@
 
-let csrfToken = null;
-
-const j = async (response) => {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || response.statusText);
-  return data;
+const j = async (r) => {
+  if (!r.ok) {
+    throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  }
+  return r.json();
 };
 
-async function request(url, options = {}, useCsrf = false) {
-  const headers = { ...(options.headers || {}) };
-  if (useCsrf && csrfToken) headers['X-CSRF-Token'] = csrfToken;
-
-  return fetch(url, {
-    ...options,
-    headers,
-    credentials: 'include',
-  }).then(j);
-}
-
 export const api = {
-  health: () => request('/api/health'),
-
-  login: async (username, password) => {
-    const data = await request('/api/auth/login', {
+  // Authentication
+  login: (credentials) =>
+    fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-    });
-    csrfToken = data.csrfToken;
-    return data;
-  },
+      credentials: 'same-origin',
+      body: JSON.stringify(credentials)
+    }).then(j),
 
-  me: async () => {
-    const data = await request('/api/auth/me');
-    csrfToken = data.csrfToken || null;
-    return data;
-  },
+  logout: () =>
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin'
+    }).then(j),
 
-  logout: async () => {
-    const data = await request('/api/auth/logout', { method: 'POST' }, true);
-    csrfToken = null;
-    return data;
-  },
+  me: () =>
+    fetch('/api/auth/me', {
+      credentials: 'same-origin'
+    }).then(j),
 
-  screen: (fd) => request('/api/screen', { method: 'POST', body: fd }, true),
-  list: (p = {}) => request('/api/screenings?' + new URLSearchParams(Object.entries(p).filter(([, v]) => v))),
-  get: (id) => request('/api/screenings/' + id),
-  remove: (id) => request('/api/screenings/' + id, { method: 'DELETE' }, true),
-  stats: () => request('/api/stats'),
-  watchlist: () => request('/api/watchlist'),
+  // Existing APIs
+  health: () => fetch('/api/health').then(j),
 
-  addWatch: (b) => request('/api/watchlist', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(b),
-  }, true),
+  screen: (fd) =>
+    fetch('/api/screen', {
+      method: 'POST',
+      body: fd,
+      credentials: 'same-origin'
+    }).then(j),
 
-  delWatch: (id) => request('/api/watchlist/' + id, { method: 'DELETE' }, true),
-  audit: () => request('/api/audit'),
+  list: (p = {}) =>
+    fetch('/api/screenings?' + new URLSearchParams(
+      Object.entries(p).filter(([, v]) => v)
+    ), { credentials: 'same-origin' }).then(j),
 
-  decide: (b) => request('/api/decision', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(b),
-  }, true),
+  get: (id) =>
+    fetch('/api/screenings/' + id, { credentials: 'same-origin' }).then(j),
+
+  remove: (id) =>
+    fetch('/api/screenings/' + id, {
+      method: 'DELETE',
+      credentials: 'same-origin'
+    }).then(j),
+
+  stats: () =>
+    fetch('/api/stats', { credentials: 'same-origin' }).then(j),
+
+  watchlist: () =>
+    fetch('/api/watchlist', { credentials: 'same-origin' }).then(j),
+
+  addWatch: (b) =>
+    fetch('/api/watchlist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(b)
+    }).then(j),
+
+  delWatch: (id) =>
+    fetch('/api/watchlist/' + id, {
+      method: 'DELETE',
+      credentials: 'same-origin'
+    }).then(j),
+
+  audit: () =>
+    fetch('/api/audit', { credentials: 'same-origin' }).then(j),
+
+  decide: (b) =>
+    fetch('/api/decision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(b)
+    }).then(j),
 };

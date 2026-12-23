@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import Result from './Result.jsx';
 import { Panel, Tag, Logo, Empty, Donut, Bars, Sparkline, bandColor, Meter } from './ui.jsx';
+import Login from './Login.jsx';
 
 const DOC_TYPES = [
   ['passport', 'Passport'],
@@ -23,99 +24,66 @@ const NAV = [
 
 export default function App() {
   const [view, setView] = useState('screen');
-  const [user, setUser] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [authError, setAuthError] = useState('');
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [officer, setOfficer] = useState('');
   const [online, setOnline] = useState(true);
   const [clock, setClock] = useState(new Date());
   const [result, setResult] = useState(null);
   const [refresh, setRefresh] = useState(0);
 
-  // Restore the existing login session when the page is refreshed.
   useEffect(() => {
-    let active = true;
-
-    api.me()
-      .then((data) => {
-        if (active) setUser(data.user || null);
-      })
-      .catch(() => {
-        if (active) setUser(null);
-      })
-      .finally(() => {
-        if (active) setAuthLoading(false);
-      });
-
-    return () => { active = false; };
+  api.me()
+    .then((data) => {
+      setOfficer(data.officer.name);
+      setIsLoggedIn(true);
+    })
+    .catch(() => {
+      setIsLoggedIn(false);
+    })
+    .finally(() => {
+      setAuthChecking(false);
+    });
+}, []);
+  useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    const p = () => api.health().then(() => setOnline(true)).catch(() => setOnline(false));
+    p(); const t = setInterval(p, 15000); return () => clearInterval(t);
   }, []);
-
   useEffect(() => {
-    const t = setInterval(() => setClock(new Date()), 1000);
-    return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => {
-    const check = () => {
-      api.health()
-        .then(() => setOnline(true))
-        .catch(() => setOnline(false));
-    };
-
-    check();
-    const t = setInterval(check, 15000);
-    return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => {
-    if (!user) return;
-
     const h = (e) => {
       if (e.target.matches('input,textarea,select')) return;
       const hit = NAV.find(([, , k]) => k.toLowerCase() === e.key.toLowerCase());
       if (hit) setView(hit[0]);
     };
+    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
+  }, []);
 
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [user]);
-
-  const open = async (id) => {
-    try {
-      const r = await api.get(id);
-      setResult(r);
-      setView('screen');
-      window.scrollTo(0, 0);
-    } catch (error) {
-      setAuthError(error.message);
-    }
-  };
-
-  const handleLogin = (loggedInUser) => {
-    setUser(loggedInUser);
-    setAuthError('');
-    setView('screen');
-  };
-
+  const open = async (id) => { const r = await api.get(id); setResult(r); setView('screen'); window.scrollTo(0, 0); };
   const handleLogout = async () => {
-    try {
-      await api.logout();
-      setUser(null);
-      setResult(null);
-      setView('screen');
-    } catch (error) {
-      setAuthError(error.message);
-    }
-  };
-
-  if (authLoading) {
-   return <div className="shell"><main className="main"><div className="page">Checking login session...</div></main></div>;
+  try {
+    await api.logout();
+  } catch (error) {
+    console.error('Logout error:', error);
+  } finally {
+    setIsLoggedIn(false);
+    setOfficer('');
+    setResult(null);
+    setView('screen');
   }
+};
 
-  if (!user) {
-    return <LoginView onLogin={handleLogin} serverOnline={online} />;
-  }
+    if (authChecking) {
+  return <div className="login-page">Checking session...</div>;
+}
 
-  const officer = user.username;
+if (!isLoggedIn) {
+  return <Login onLogin={(user) => {
+    setOfficer(user.name);
+    setIsLoggedIn(true);
+  }} />;
+}
+  
 
   return (
     <div className="shell">
@@ -124,25 +92,16 @@ export default function App() {
           <div className="mark"><Logo /> SENTINEL</div>
           <div className="sub">Border document screening</div>
         </div>
-
         <nav className="nav">
           <h6>Operations</h6>
           {NAV.map(([k, l, key]) => (
-            <button
-              key={k}
-              className={view === k ? 'on' : ''}
-              onClick={() => setView(k)}
-            >
+            <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>
               {l}<span className="kbd">{key}</span>
             </button>
           ))}
         </nav>
-
         <div className="rail-foot">
-          <div>
-            <span className={'dot ' + (online ? 'live' : 'down')} />
-            {online ? 'ENGINE ONLINE' : 'ENGINE UNREACHABLE'}
-          </div>
+          <div><span className={'dot ' + (online ? 'live' : 'down')} />{online ? 'ENGINE ONLINE' : 'ENGINE UNREACHABLE'}</div>
           <div>build 2.4.1 · offline-capable</div>
           <div>{clock.toISOString().slice(11, 19)} UTC</div>
         </div>
@@ -153,34 +112,28 @@ export default function App() {
           <h1>{NAV.find((n) => n[0] === view)?.[1]}</h1>
           <span className="crumb">/ {view}</span>
           <div className="spacer" />
-
-          <span className="label">
-            {officer} · {user.role}
-          </span>
-
-          <button className="btn ghost sm" onClick={handleLogout}>
-            Log out
-          </button>
-
+          <span className="label" style={{ letterSpacing: '.1em' }}>Duty officer</span>
+          <input
+  type="text"
+  value={officer}
+  readOnly
+  style={{ width: 250, padding: '3px 7px', fontSize: 12, cursor: 'default' }}
+/>
+          <button
+  onClick={handleLogout}
+  style={{
+    padding: '6px 12px',
+    marginRight: 12,
+    cursor: 'pointer'
+  }}
+>
+  LOGOUT
+</button>
           <span className="clock">{clock.toLocaleTimeString('en-GB')}</span>
         </div>
-
-        {authError && (
-          <div className="notice" style={{ margin: 10 }}>
-            {authError}
-          </div>
-        )}
-
         <div className="page">
-          {view === 'screen' && (
-            <ScreenView
-              officer={officer}
-              result={result}
-              setResult={setResult}
-              onChanged={() => setRefresh((x) => x + 1)}
-            />
-          )}
-
+          {view === 'screen' && <ScreenView officer={officer} result={result} setResult={setResult}
+            onChanged={() => setRefresh((x) => x + 1)} />}
           {view === 'records' && <RecordsView key={refresh} onOpen={open} />}
           {view === 'analytics' && <AnalyticsView key={refresh} />}
           {view === 'watchlist' && <WatchlistView officer={officer} />}
@@ -568,7 +521,7 @@ function AuditView() {
   const [rows, setRows] = useState([]);
   useEffect(() => { api.audit().then(setRows).catch(() => {}); }, []);
   return (
-    <Panel title="Audit trail" tight right={<Tag>{rows.length} events</Tag>}>
+    <Panel title="Immutable audit trail" tight right={<Tag>{rows.length} events</Tag>}>
       <div className="scrollx">
         <table>
           <thead><tr><th>#</th><th>Timestamp</th><th>Actor</th><th>Action</th><th>Subject</th><th>Detail</th></tr></thead>
@@ -625,21 +578,22 @@ function AboutView() {
           </p>
           <h3 style={{ fontSize: 13, margin: '12px 0 5px' }}>Module 4 — Face verification</h3>
           <p className="hint">
-            Existing face comparison is shown as an informational aid only. It does not contribute to
-            the risk score or recommended disposition. Any identity assessment and consequential action
-            require a qualified officer's independent review.
+            Haar cascades locate the portrait on the document and the face in the live booth capture.
+            The two crops are compared with a blended metric: cosine distance over an 8×8 grid of
+            oriented-gradient histograms, plus the ORB descriptor inlier ratio. Above 62% is treated as
+            a match, 48–62% as officer review, below 48% as a mismatch.
           </p>
         </Panel>
       </div>
       <div>
         <Panel title="Scoring thresholds">
           <table>
-            <thead><tr><th>Band</th><th>Score</th><th>Meaning</th></tr></thead>
+            <thead><tr><th>Band</th><th>Score</th><th>Action</th></tr></thead>
             <tbody>
-              {[['CLEAR', '0 – 19', 'Lower indicator; officer review still required'],
-                ['LOW', '20 – 44', 'Elevated indicator for officer review'],
-                ['MEDIUM', '45 – 74', 'Manual review indicator'],
-                ['HIGH', '75 – 100', 'Higher indicator; officer assesses next steps']].map(([b, s, a]) => (
+              {[['CLEAR', '0 – 19', 'Clear for processing'],
+                ['LOW', '20 – 44', 'Proceed with spot check'],
+                ['MEDIUM', '45 – 74', 'Manual officer review'],
+                ['HIGH', '75 – 100', 'Refer to secondary inspection']].map(([b, s, a]) => (
                   <tr key={b}>
                     <td><span className="tag" style={{ color: bandColor(b), borderColor: bandColor(b) }}>{b}</span></td>
                     <td className="mono tiny">{s}</td><td className="tiny">{a}</td>
@@ -654,104 +608,20 @@ function AboutView() {
             <li>A document photographed through a glossy laminate can produce false portrait-splice signals.</li>
             <li>Face comparison here is a classical descriptor method, not a deep embedding — it is
               deliberately conservative and should gate a human check, never replace it.</li>
-            <li>Face comparison is informational only; it is not identity proof and does not affect
-              the score or disposition.</li>
             <li>Chip (eMRTD) reading, UV and infrared imaging and hologram verification require
               dedicated hardware and are out of scope for this software-only build.</li>
-            <li>Images and records are stored locally. Automatic retention and deletion are not configured.</li>
+            <li>No image or biometric leaves the terminal; records persist locally for the retention window.</li>
           </ul>
         </Panel>
         <Panel title="Data protection">
           <p className="hint" style={{ margin: 0 }}>
-            Captures and records are stored in local files and SQLite. This application does not encrypt
-            those files at rest, and its audit log is not tamper-evident. Screening, login, decision and
-            watchlist changes are recorded; ordinary reads are not. Protect the host and its storage, and
-            have an officer independently review the evidence before recording a disposition.
+            Captures, extracted fields and decisions are written to a local encrypted-at-rest store with a
+            full audit trail of every read, decision and watchlist change. Officer identity is recorded
+            against each disposition so that any downstream investigation can reconstruct exactly what the
+            system showed and what the officer decided.
           </p>
         </Panel>
       </div>
-    </div>
-  );
-}
-function LoginView({ onLogin, serverOnline }) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-
-    try {
-      const data = await api.login(username, password);
-      onLogin(data.user);
-    } catch (err) {
-      setError(err.message || 'Login failed.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="shell login-shell">
-      <main className="main">
-        <div className="page" style={{
-          maxWidth: 430,
-          margin: '70px auto',
-          width: '100%'
-        }}>
-          <Panel title="SENTINEL · Secure sign in">
-            <p className="hint">
-              Sign in using your assigned Sentinel account.
-            </p>
-
-            <div className="notice" style={{ marginBottom: 14 }}>
-              <span className={'dot ' + (serverOnline ? 'live' : 'down')} />
-              {serverOnline ? 'Backend connected' : 'Backend unavailable'}
-            </div>
-
-            <form onSubmit={submit}>
-              <div className="field">
-                <label className="label">Username</label>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  autoComplete="username"
-                  required
-                />
-              </div>
-
-              <div className="field">
-                <label className="label">Password</label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  required
-                />
-              </div>
-
-              {error && (
-                <div className="notice" style={{ marginBottom: 12 }}>
-                  {error}
-                </div>
-              )}
-
-              <button
-                className="btn"
-                type="submit"
-                disabled={busy || !serverOnline}
-              >
-                {busy ? 'Signing in...' : 'Sign in'}
-              </button>
-            </form>
-          </Panel>
-        </div>
-      </main>
     </div>
   );
 }

@@ -22,23 +22,23 @@ from PIL import Image, ExifTags
 
 CASCADE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cascades")
 
-def load_cascade(filename):
-    """Face cascades are optional; their absence must not disable document forensics."""
-    factory = getattr(cv2, "CascadeClassifier", None)
-    if factory is None:
+
+def load_face_cascade(filename):
+    """Load legacy Haar cascades when the installed OpenCV exposes them.
+
+    OpenCV 5's main Python wheel no longer exposes CascadeClassifier. Keep the
+    worker usable there so the layout detector and metadata analysis still run.
+    OpenCV 4 continues to use the bundled Haar models.
+    """
+    classifier_type = getattr(cv2, "CascadeClassifier", None)
+    if classifier_type is None:
         return None
-    try:
-        cascade = factory(os.path.join(CASCADE_DIR, filename))
-        if hasattr(cascade, "empty") and cascade.empty():
-            return None
-        return cascade
-    except Exception:
-        return None
+    classifier = classifier_type(os.path.join(CASCADE_DIR, filename))
+    return None if classifier.empty() else classifier
 
 
-FACE_CASCADE = load_cascade("haarcascade_frontalface_default.xml")
-FACE_ALT = load_cascade("haarcascade_frontalface_alt2.xml")
-EYE_CASCADE = load_cascade("haarcascade_eye.xml")
+FACE_CASCADE = load_face_cascade("haarcascade_frontalface_default.xml")
+FACE_ALT = load_face_cascade("haarcascade_frontalface_alt2.xml")
 
 
 def _json_default(o):
@@ -527,7 +527,6 @@ def main():
     doc_path = sys.argv[1]
     live_path = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] not in ("", "-") else None
     out_dir = sys.argv[3] if len(sys.argv) > 3 else os.path.dirname(doc_path)
-    write_artifacts = out_dir != "-"
 
     bgr = cv2.imread(doc_path)
     if bgr is None:
@@ -542,7 +541,7 @@ def main():
     ela = error_level_analysis(doc_path)
     heat = ela.pop("map")
     ela_png = None
-    if heat is not None and write_artifacts:
+    if heat is not None:
         heat = cv2.resize(heat, (W, H))
         cm = cv2.applyColorMap(heat, cv2.COLORMAP_INFERNO)
         ela_png = os.path.join(out_dir, os.path.splitext(os.path.basename(doc_path))[0] + "_ela.jpg")
@@ -572,10 +571,9 @@ def main():
     if portrait is not None:
         chip = face_chip(bgr, portrait)
         if chip is not None:
-            if write_artifacts:
-                face_crop_path = os.path.join(
-                    out_dir, os.path.splitext(os.path.basename(doc_path))[0] + "_face.jpg")
-                cv2.imwrite(face_crop_path, chip)
+            face_crop_path = os.path.join(
+                out_dir, os.path.splitext(os.path.basename(doc_path))[0] + "_face.jpg")
+            cv2.imwrite(face_crop_path, chip)
 
     splice = (portrait_splice_check(bgr, portrait, _ELA_CACHE.get('norm'))
               if portrait else {"score": 0.0})

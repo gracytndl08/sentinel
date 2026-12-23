@@ -5,13 +5,11 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(__dirname, '..', 'data');
-const DB_PATH = process.env.SENTINEL_DB_PATH || path.join(DATA, 'sentinel.db');
-if (DB_PATH !== ':memory:') fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+fs.mkdirSync(DATA, { recursive: true });
 
-// Tests can use SQLite's in-memory database without opening the operator's local store.
-// Production keeps the existing project-local location unless explicitly configured.
-export const db = new Database(DB_PATH);
+export const db = new Database(process.env.SENTINEL_DB_PATH || path.join(DATA, 'sentinel.db'));
 db.pragma('foreign_keys = ON');
+db.pragma('journal_mode = WAL');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS screenings (
@@ -57,37 +55,6 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 CREATE INDEX IF NOT EXISTS idx_scr_created ON screenings(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scr_doc ON screenings(document_number);
-CREATE TABLE IF NOT EXISTS users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  username TEXT NOT NULL COLLATE NOCASE UNIQUE,
-  password_hash TEXT NOT NULL,
-  password_salt TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'officer'
-    CHECK (role IN ('admin', 'officer')),
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  disabled INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS sessions (
-  token_hash TEXT PRIMARY KEY,
-  user_id INTEGER NOT NULL,
-  csrf_token TEXT NOT NULL,
-  expires_at INTEGER NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_sessions_expiry
-  ON sessions(expires_at);
-
-CREATE INDEX IF NOT EXISTS idx_sessions_user
-  ON sessions(user_id);
-
-CREATE TABLE IF NOT EXISTS login_attempts (
-  attempt_key TEXT PRIMARY KEY,
-  count INTEGER NOT NULL,
-  reset_at INTEGER NOT NULL
-);
 `);
 
 const seed = [
@@ -114,3 +81,71 @@ export function logAudit(actor, action, subject, detail) {
   db.prepare('INSERT INTO audit (ts, actor, action, subject, detail) VALUES (?,?,?,?,?)')
     .run(new Date().toISOString(), actor || 'system', action, subject || '', detail || '');
 }
+
+// ------------------------------------------------ AUTHENTICATION
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS officers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'officer',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  officer_id INTEGER NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (officer_id) REFERENCES officers(id) ON DELETE CASCADE
+);
+`);
+
+function sessionSchemaIsCurrent(database) {
+  const columns = database.prepare('PRAGMA table_info(sessions)').all();
+  if (!columns.length) return false;
+  const byName = new Map(columns.map((column) => [column.name, column]));
+  const required = ['id', 'officer_id', 'token_hash', 'expires_at', 'created_at'];
+  if (required.some((name) => !byName.has(name))) return false;
+  if (!byName.get('officer_id').notnull || !byName.get('token_hash').notnull ||
+      !byName.get('expires_at').notnull || !byName.get('created_at').notnull) return false;
+  if (columns.some((column) => column.notnull && !required.includes(column.name))) return false;
+  return database.prepare('PRAGMA foreign_key_list(sessions)').all()
+    .some((fk) => fk.from === 'officer_id' && fk.table === 'officers' && fk.to === 'id' && fk.on_delete === 'CASCADE');
+}
+
+function createCurrentSessionsTable(database) {
+  database.exec(`CREATE TABLE sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    officer_id INTEGER NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (officer_id) REFERENCES officers(id) ON DELETE CASCADE
+  )`);
+}
+
+export function migrateSessions(database = db) {
+  const migrate = database.transaction(() => {
+    const columns = database.prepare('PRAGMA table_info(sessions)').all();
+    if (!columns.length) {
+      createCurrentSessionsTable(database);
+    } else if (!sessionSchemaIsCurrent(database)) {
+      const archive = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions_legacy_auth_v1'").get();
+      if (archive) throw new Error('Legacy sessions archive already exists; refusing to replace session data.');
+      database.exec('ALTER TABLE sessions RENAME TO sessions_legacy_auth_v1');
+      createCurrentSessionsTable(database);
+    }
+  });
+  migrate();
+  database.exec(`
+    CREATE INDEX IF NOT EXISTS idx_sessions_token_v2 ON sessions(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expiry_v2 ON sessions(expires_at);
+  `);
+}
+
+migrateSessions(db);

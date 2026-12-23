@@ -14,7 +14,7 @@ export function Panel({ title, right, children, tight }) {
 }
 
 export function Meter({ label, value, color }) {
-  const unavailable = value == null || Number.isNaN(Number(value));
+  const unavailable = value == null || value === '' || Number.isNaN(Number(value));
   const v = unavailable ? 0 : Math.max(0, Math.min(100, Number(value)));
   const c = color || (v >= 70 ? '#7f1d1d' : v >= 40 ? '#926b00' : '#2f6b46');
   return (
@@ -36,7 +36,9 @@ export function KV({ items }) {
       {items.map(([k, v, extra]) => (
         <React.Fragment key={k}>
           <dt>{k}</dt>
-          <dd>{v || <span className="faint">— not read —</span>}{extra}</dd>
+          <dd>{v === null || v === undefined || v === ''
+            ? <span className="faint">— not read —</span>
+            : v}{extra}</dd>
         </React.Fragment>
       ))}
     </dl>

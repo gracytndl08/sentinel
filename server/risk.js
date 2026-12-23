@@ -61,15 +61,17 @@ export function computeRisk({ findings, forensics, ocrConfidence, faceResult, do
   if (findings.some((f) => f.code === 'EXPIRED')) score = Math.max(score, 78);
   if (findings.some((f) => f.code === 'WATCHLIST' && f.severity === 'critical')) score = Math.max(score, 92);
   if (findings.some((f) => f.code === 'PHOTO_SWAP' && f.severity === 'critical')) score = Math.max(score, 80);
-  // An unavailable forensic check is incomplete evidence, never a clean result.
-  if (findings.some((f) => f.code === 'FORENSICS_UNAVAILABLE')) score = Math.max(score, 45);
   if (faceResult?.verdict === 'MISMATCH') score = Math.max(score, 80);
+  if (t.error) score = Math.max(score, 45); // incomplete forensics always requires manual review
 
   score = Math.round(Math.max(0, Math.min(100, score)));
   const band = score >= 75 ? 'HIGH' : score >= 45 ? 'MEDIUM' : score >= 20 ? 'LOW' : 'CLEAR';
-  // Risk bands are indicators only. The application never auto-admits, refuses,
-  // clears, or refers a person; a qualified officer records the disposition.
-  const decision = 'OFFICER REVIEW REQUIRED';
+  const decision = {
+    HIGH: 'REFER TO SECONDARY INSPECTION',
+    MEDIUM: 'MANUAL OFFICER REVIEW',
+    LOW: 'PROCEED WITH SPOT CHECK',
+    CLEAR: 'CLEAR FOR PROCESSING',
+  }[band];
 
   return {
     score, band, decision,
@@ -84,11 +86,10 @@ export function tamperingFindings(t) {
   const add = (severity, code, title, detail) =>
     out.push({ severity, code, title, detail, module: 'Tampering', weight: 0 });
 
-  const requiredSignals = ['ela', 'copy_move', 'noise', 'text_geometry', 'stamps', 'metadata', 'mrz_band', 'portrait_splice', 'face'];
-  const incomplete = !t || typeof t !== 'object' || t.error || requiredSignals.some((key) => !t[key]);
-  if (incomplete) {
-    add('medium', 'FORENSICS_UNAVAILABLE', 'Forensic analysis incomplete',
-      'The image analysis worker did not return a usable result. Treat the forensic checks as unavailable and refer the document for manual review.');
+  if (!t) return out;
+  if (t.error) {
+    add('high', 'FORENSICS_UNAVAILABLE', 'Forensic analysis could not complete',
+      'Face verification, tampering checks and metadata provenance are incomplete. Review the document and live capture manually, then rerun screening when the analysis engine is available.');
     return out;
   }
   if ((t.ela?.score || 0) > 55)
